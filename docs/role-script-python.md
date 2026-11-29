@@ -25,7 +25,7 @@ Les trois fichiers `.sql` sont parfaits pour **construire** et **interroger manu
   * `03_queries.sql` rassemble les 3 états officiels et requêtes d'analyse.
 * **Les programmes Python (`psycopg`)**, c'est le **logiciel d'accueil qui fait vivre la bibliothèque** :
   * [`db.py`](../db.py) ouvre la connexion sécurisée via `.env`.
-  * [`app.py`](../app.py) authentifie l'utilisateur, filtre les 279 missions par mot-clé, gère le CRUD avec preuves, affiche les 3 états et calcule des itinéraires Dijkstra.
+  * [`app.py`](../app.py) authentifie l'utilisateur, filtre les 279 missions par mot-clé, gère le CRUD avec preuves, affiche les 3 états, calcule des itinéraires Dijkstra et propose une démonstration interactive des transactions ACID (option `13`, détaillée dans [`docs/transactions-et-acid.md`](transactions-et-acid.md)).
   * [`import_csv.py`](../import_csv.py) lit directement les 2 vrais CSV de `data/`, les synchronise dans PostgreSQL (`ON CONFLICT ... DO UPDATE`) et peut régénérer `sql/02_seed.sql` (`--generate-seed`).
   * [`insertion_echantillon.py`](../insertion_echantillon.py) fournit une petite démo isolée de l'UPSERT `1:1` sur la vraie mission `Chang'e 5`.
 

@@ -11,6 +11,10 @@
 --     - Relations 1:N, M:N (mission_instrument) et 1:1 (echantillon)
 -- ====================================================================
 
+-- En PostgreSQL, même le DDL (DROP/CREATE TABLE) est transactionnel :
+-- BEGIN ... COMMIT garantit une recréation atomique (tout ou rien).
+BEGIN;
+
 -- 1. Nettoyage initial (ordre inverse des dépendances)
 DROP TABLE IF EXISTS echantillon CASCADE;
 DROP TABLE IF EXISTS mission_instrument CASCADE;
@@ -148,3 +152,5 @@ CREATE TABLE echantillon (
     masse_grammes NUMERIC(10, 2) NOT NULL CHECK (masse_grammes > 0),
     id_mission INTEGER NOT NULL UNIQUE REFERENCES mission (id_mission) ON DELETE CASCADE
 );
+
+COMMIT;

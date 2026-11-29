@@ -13,6 +13,7 @@ Modélisation relationnelle complète en **3e Forme Normale (3NF)** d'un systèm
 | **Relations `1:N`, `M:N` et `1:1`** | `profil -> utilisateur`, `corps_celeste -> mission`, `utilisateur -> mission` (`1:N` / `0..1:N`) ; `mission_instrument` et `trajectoire_orbitale` (`M:N`) ; `mission <-> echantillon` (`1:1`). |
 | **Profils & mots de passe hachés (`md5`)** | Tables `profil` + `utilisateur`, mots de passe jamais stockés en clair (`md5(...)`), contrôle strict des droits (`observateur`, `scientifique`, `administrateur`). |
 | **Graphe orienté pondéré (double sens)** | Table `trajectoire_orbitale` (19 arêtes orientées dont 4 paires double sens asymétriques, poids `delta_v_ms` + `duree_jours`) et algorithme **Dijkstra** dans [`app.py`](app.py). |
+| **Transactions SQL & garanties ACID** | `BEGIN` / `COMMIT` dans `01_schema.sql` et `02_seed.sql`, `conn.transaction()` dans `import_csv.py`, et **démo ACID interactive** (option `13` de `app.py` : `ROLLBACK` atomique, contrainte `CHECK`, Isolation prouvée sur 2 connexions, `COMMIT` durable). |
 | **Programme Python CLI (CRUD + 3 états)** | [`app.py`](app.py) : authentification, recherche sur les 279 missions, 2+ insertions, modification avant/après, suppression vérifiée (`COUNT(*) = 0`) et 3 états SQL multi-tables. |
 
 ---
@@ -23,6 +24,7 @@ Modélisation relationnelle complète en **3e Forme Normale (3NF)** d'un systèm
 | :--- | :--- |
 | [`DIAGRAMME.md`](DIAGRAMME.md) | Diagramme **ERD complet (8 tables)**, **graphe orbital Mermaid**, tableau des cardinalités et dictionnaire des données. |
 | [`docs/architecture-et-modele.md`](docs/architecture-et-modele.md) | Architecture complète : intégration des 2 CSV sans sur-extension, justifications 3NF, **clauses `ON DELETE`**, mots-clés PostgreSQL, graphe pondéré et sécurité `md5()`. |
+| [`docs/transactions-et-acid.md`](docs/transactions-et-acid.md) | Guide complet **Transactions (`BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT`) & ACID** : théorie, niveaux d'isolation PostgreSQL, `conn.transaction()` en Python et scénarios de démo. |
 | [`docs/guide-oral-et-demo.md`](docs/guide-oral-et-demo.md) | Feuille de route prête pour les deux soutenances (**30 novembre** : modèle ERD ; **7 décembre** : scénario live complet sur `app.py`). |
 | [`docs/role-script-python.md`](docs/role-script-python.md) | Explication pédagogique simple du rôle de Python face au SQL et décryptage des syntaxes Python/PostgreSQL. |
 | [`docs/environnement-python.md`](docs/environnement-python.md) | Fonctionnement hybride `uv` + `venv`/`pip` pour le travail en binôme. |
@@ -66,6 +68,7 @@ devoirBDD/
 │   └── 03_queries.sql                           # 3 états multi-tables + graphe + MD5 + bilan par pays
 ├── docs/
 │   ├── architecture-et-modele.md                # Architecture, 3NF, ON DELETE, CSV et sécurité
+│   ├── transactions-et-acid.md                  # Transactions (BEGIN/COMMIT/ROLLBACK) et ACID
 │   ├── guide-oral-et-demo.md                    # Guide oral (30 nov.) et démo live (7 déc.)
 │   ├── role-script-python.md                    # Guide pédagogique Python / SQL
 │   ├── environnement-python.md                  # Guide collaboratif uv + venv/pip

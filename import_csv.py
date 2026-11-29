@@ -245,7 +245,9 @@ def importer_en_base(
                 id_corps = EXCLUDED.id_corps;
     """
 
-    with ouvrir_connexion(db_config) as conn, conn.cursor() as cur:
+    # Transaction atomique explicite (ACID) : soit les 15 corps et 279 missions
+    # sont synchronisés ensemble (COMMIT), soit tout est annulé (ROLLBACK).
+    with ouvrir_connexion(db_config) as conn, conn.transaction(), conn.cursor() as cur:
         for c in corps:
             cur.execute(
                 sql_corps,
@@ -286,7 +288,6 @@ def importer_en_base(
                     id_corps,
                 ),
             )
-        conn.commit()
 
     print(
         f"[OK] Synchronisation terminée dans '{db_config.dbname}' : "
@@ -325,6 +326,10 @@ def generer_seed_sql(
         "--     mission_instrument (M:N) et echantillon (1:1 sur missions réelles)",
         "-- Régénération : uv run python import_csv.py --generate-seed",
         "-- ====================================================================",
+        "",
+        "-- Transaction atomique ACID : tout le jeu initial est inséré en un bloc,",
+        "-- ou totalement annulé (ROLLBACK) en cas d'erreur de contrainte.",
+        "BEGIN;",
         "",
         "-- 1. profil",
         "INSERT INTO profil (nom_profil, peut_ecrire, peut_supprimer, description) VALUES",
@@ -499,6 +504,8 @@ def generer_seed_sql(
             "    ('STD-01-WLD', 'Poussières cométaires (comète Wild 2)',       0.01, 'Stardust')",
             ") AS v(code_tube, type_roche, masse_grammes, nom_mission)",
             "INNER JOIN mission m ON m.nom_mission = v.nom_mission;",
+            "",
+            "COMMIT;",
             "",
         ]
     )

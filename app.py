@@ -883,6 +883,191 @@ def planifier_itineraire_orbital(conn: Conn) -> None:
 
 
 # ====================================================================
+# TRANSACTIONS SQL & DÉMONSTRATION ACID (BEGIN / COMMIT / ROLLBACK)
+# ====================================================================
+
+
+def _compter_mission_autre_connexion(nom_mission: str) -> int:
+    """Interroge la base via une 2e connexion indépendante pour prouver l'Isolation."""
+    with ouvrir_connexion() as conn_externe, conn_externe.cursor() as cur_ext:
+        cur_ext.execute(
+            "SELECT COUNT(*) FROM mission WHERE nom_mission = %s;",
+            (nom_mission,),
+        )
+        row = cur_ext.fetchone()
+    return int(row[0]) if row is not None else 0
+
+
+def _demo_acid_rollback(conn: Conn, session: UtilisateurConnecte) -> None:
+    """Démontre A (Atomicité), C (Cohérence) et I (Isolation) via un ROLLBACK forcé."""
+    nom_test = "TX-ACID-ROLLBACK-DEMO"
+    print("\n--- DÉMO ACID 1 : ATOMICITÉ + COHÉRENCE + ISOLATION (ROLLBACK) ---")
+    print("Scénario : dans UNE seule transaction (BEGIN), on insère une mission")
+    print("puis un échantillon avec une masse invalide (-5.00 g).")
+
+    # Clôture toute transaction implicite issue d'un SELECT précédent afin que
+    # conn.transaction() ouvre un vrai bloc BEGIN ... COMMIT / ROLLBACK.
+    conn.rollback()
+
+    try:
+        with conn.transaction(), conn.cursor() as cur:
+            print("\n[TX] BEGIN (transaction démarrée sur Connexion 1)")
+            cur.execute(
+                """
+                INSERT INTO mission (
+                    nom_mission, date_lancement, pays_operateur, type_mission,
+                    id_corps, id_responsable
+                )
+                VALUES (
+                    %s, '2026-12-07', 'European Space Agency',
+                    'Test transactionnel ACID',
+                    (SELECT id_corps FROM corps_celeste WHERE nom = 'Moon'),
+                    %s
+                )
+                RETURNING id_mission;
+                """,
+                (nom_test, session.id_utilisateur),
+            )
+            row = cur.fetchone()
+            id_temp = int(row[0]) if row is not None else -1
+            print(f"[TX] Étape 1/2 réussie : mission '{nom_test}' insérée (ID temporaire #{id_temp}).")
+
+            cur.execute("SELECT COUNT(*) FROM mission WHERE nom_mission = %s;", (nom_test,))
+            row_c1 = cur.fetchone()
+            nb_c1 = int(row_c1[0]) if row_c1 is not None else 0
+            nb_c2 = _compter_mission_autre_connexion(nom_test)
+            print(
+                f"[ISOLATION] Avant COMMIT -> Connexion 1 voit {nb_c1} ligne, "
+                f"Connexion 2 (indépendante) voit {nb_c2} ligne (aucun dirty read)."
+            )
+
+            print(
+                "[TX] Étape 2/2 : tentative d'insertion d'un échantillon à masse "
+                "négative (-5.00 g) -> violation de CHECK (masse_grammes > 0)..."
+            )
+            cur.execute(
+                """
+                INSERT INTO echantillon (code_tube, type_roche, masse_grammes, id_mission)
+                VALUES ('TX-ERR-01', 'Test contrainte CHECK', -5.00, %s);
+                """,
+                (id_temp,),
+            )
+    except psycopg.Error as err:
+        message_court = str(err).splitlines()[0]
+        print(f"[COHÉRENCE] PostgreSQL a rejeté l'étape 2 : {message_court}")
+        print("[TX] ROLLBACK automatique exécuté par le bloc transactionnel.")
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM mission WHERE nom_mission = %s;", (nom_test,))
+        row_apres = cur.fetchone()
+        nb_apres = int(row_apres[0]) if row_apres is not None else -1
+    print(
+        f"[ATOMICITÉ] Après ROLLBACK -> '{nom_test}' dans mission : "
+        f"{nb_apres} ligne (l'étape 1 a bien été annulée : tout ou rien)."
+    )
+
+
+def _demo_acid_commit_multitables(conn: Conn, session: UtilisateurConnecte) -> None:
+    """Démontre une transaction atomique multi-tables réussie (COMMIT + Isolation + Durabilité)."""
+    print("\n--- DÉMO ACID 2 : TRANSACTION MULTI-TABLES RÉUSSIE (COMMIT) ---")
+    print("Insère ensemble : 1 mission + 1 affectation instrument (M:N) + 1 échantillon (1:1).")
+
+    afficher_corps_celestes(conn)
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id_instrument, nom_instrument, type_mesure "
+            "FROM instrument_scientifique ORDER BY id_instrument;"
+        )
+        print("\nInstruments scientifiques disponibles :")
+        for row in cur.fetchall():
+            print(f"  #{row[0]:<2} | {row[1]:<14} | {row[2]}")
+
+    nom_mission = demander_texte("\nNom de la nouvelle mission : ")
+    pays = demander_texte("Pays / agence opératrice : ")
+    type_mission = demander_texte("Type de mission : ")
+    id_corps = demander_entier("ID du corps céleste ciblé : ")
+    id_instrument = demander_entier("ID de l'instrument embarqué : ")
+    role_instr = demander_texte("Rôle de l'instrument sur la mission : ")
+    code_tube = demander_texte("Code unique du tube échantillon : ")
+    type_roche = demander_texte("Type de roche prélevée : ")
+    masse = demander_flottant("Masse en grammes (> 0) : ")
+
+    conn.rollback()
+    try:
+        with conn.transaction(), conn.cursor() as cur:
+            print("\n[TX] BEGIN")
+            cur.execute(
+                """
+                INSERT INTO mission (
+                    nom_mission, date_lancement, pays_operateur, type_mission,
+                    id_corps, id_responsable
+                )
+                VALUES (%s, CURRENT_DATE, %s, %s, %s, %s)
+                RETURNING id_mission;
+                """,
+                (nom_mission, pays, type_mission, id_corps, session.id_utilisateur),
+            )
+            row_m = cur.fetchone()
+            if row_m is None:
+                raise RuntimeError("Aucun identifiant mission retourné.")
+            id_mission = int(row_m[0])
+            print(f"[TX] Étape 1/3 : mission #{id_mission} ('{nom_mission}') préparée.")
+
+            cur.execute(
+                """
+                INSERT INTO mission_instrument (id_mission, id_instrument, role)
+                VALUES (%s, %s, %s);
+                """,
+                (id_mission, id_instrument, role_instr),
+            )
+            print(f"[TX] Étape 2/3 : instrument #{id_instrument} lié (table M:N).")
+
+            cur.execute(
+                """
+                INSERT INTO echantillon (code_tube, type_roche, masse_grammes, id_mission)
+                VALUES (%s, %s, %s, %s)
+                RETURNING id_echantillon;
+                """,
+                (code_tube, type_roche, masse, id_mission),
+            )
+            row_e = cur.fetchone()
+            id_ech = int(row_e[0]) if row_e is not None else -1
+            print(f"[TX] Étape 3/3 : échantillon #{id_ech} ('{code_tube}') lié (relation 1:1).")
+
+            nb_avant = _compter_mission_autre_connexion(nom_mission)
+            print(
+                f"[ISOLATION] Avant COMMIT -> Connexion 2 voit {nb_avant} ligne "
+                "(données invisibles tant que non validées)."
+            )
+
+        print("[TX] COMMIT validé (les 3 tables sont enregistrées de façon atomique).")
+        nb_apres = _compter_mission_autre_connexion(nom_mission)
+        print(
+            f"[DURABILITÉ] Après COMMIT -> Connexion 2 voit {nb_apres} ligne "
+            "(données durables et visibles par tous les clients)."
+        )
+    except psycopg.Error as err:
+        print(f"[ERREUR SQL / ROLLBACK] Transaction entièrement annulée : {err}")
+
+
+def demonstration_transaction_acid(conn: Conn, session: UtilisateurConnecte) -> None:
+    """Menu dédié à la démonstration des transactions SQL et propriétés ACID."""
+    if not verifier_droit_ecriture(session):
+        return
+
+    print("\n=== TRANSACTIONS SQL & PROPRIÉTÉS ACID ===")
+    print("  1. Démo ROLLBACK automatique (Atomicité + Cohérence CHECK + Isolation 2 connexions)")
+    print("  2. Démo COMMIT multi-tables (mission + instrument + échantillon en 1 transaction)")
+    choix = input("Votre choix (1/2) : ").strip()
+    if choix == "1":
+        _demo_acid_rollback(conn, session)
+    elif choix == "2":
+        _demo_acid_commit_multitables(conn, session)
+    else:
+        print("[!] Choix annulé.")
+
+
+# ====================================================================
 # BOUCLE PRINCIPALE DU MENU CLI
 # ====================================================================
 
@@ -913,9 +1098,10 @@ def afficher_menu(session: UtilisateurConnecte) -> None:
     print("  [GRAPHE ORIENTÉ ET PONDÉRÉ]")
     print("   9. Afficher le réseau des trajectoires (double sens / sens unique)")
     print("  10. Calculer l'itinéraire optimal entre deux astres (Dijkstra)")
-    print("  [PROFILS & SÉCURITÉ]")
+    print("  [PROFILS, SÉCURITÉ & ACID]")
     print("  11. Lister les comptes / créer un compte (hash MD5)")
     print("  12. Changer d'utilisateur (tester un autre profil)")
+    print("  13. Démonstration transaction atomique ACID (COMMIT / ROLLBACK / Isolation)")
     print("   0. Quitter")
 
 
@@ -969,8 +1155,10 @@ def main() -> None:
                 nouvelle_session = authentifier_utilisateur(conn)
                 if nouvelle_session is not None:
                     session = nouvelle_session
+            elif choix == "13":
+                demonstration_transaction_acid(conn, session)
             else:
-                print("[!] Option inconnue. Choisissez un numéro entre 0 et 12.")
+                print("[!] Option inconnue. Choisissez un numéro entre 0 et 13.")
 
 
 if __name__ == "__main__":

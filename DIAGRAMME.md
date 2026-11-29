@@ -19,6 +19,21 @@
 | `\|o--o{` | **Cardinalité `0..1 : N`** | Clé étrangère nullable (ex. missions sans cible planétaire ou sans responsable assigné). |
 | `\|\|--o\|` | **Cardinalité `1:1` optionnelle** | Une mission dispose de `0` ou `1` échantillon maximum. |
 
+### Comment lire les symboles graphiques (notation *Crow's Foot* / patte d'oie)
+
+Chaque extrémité d'un lien combine **2 symboles** : le plus éloigné de la table donne le **minimum**, le plus proche de la table donne le **maximum**.
+
+* **Boule blanche (`o`)** = **`0`** *(optionnel : peut être absent)*
+* **Trait perpendiculaire (`|`)** = **`1`** *(exactement un)*
+* **Patte d'oie à 3 branches (`{`)** = **`N`** *(plusieurs)*
+
+| Symbole collé à la table | Lecture | Sens concret | Exemple dans notre ERD |
+| :---: | :---: | :--- | :--- |
+| `\|\|` *(2 traits)* | **`1..1`** | Obligatoire et unique (`NOT NULL`) | Côté `MISSION` vers `ECHANTILLON` : un échantillon appartient toujours à **1 seule** mission. |
+| `o\|` *(boule blanche + 1 trait)* | **`0..1`** | Optionnel, au maximum 1 | Côté `ECHANTILLON` : une mission a **0 ou 1** échantillon. Côté `CORPS_CELESTE` / `UTILISATEUR` vers `MISSION` : `id_corps` et `id_responsable` peuvent être `NULL`. |
+| `o{` *(boule blanche + patte d'oie)* | **`0..N`** | Aucun ou plusieurs | Côté `MISSION` : un astre a **0** mission (`Uranus`, `Neptune`) ou **plusieurs** (`Moon`, `Mars`). |
+| `\|{` *(1 trait + patte d'oie)* | **`1..N`** | Au moins 1, jusqu'à plusieurs | Non utilisé ici car un parent peut exister avant d'avoir des enfants. |
+
 ---
 
 ## 🗺️ 2. Diagramme Entité-Association (ERD — 8 tables)

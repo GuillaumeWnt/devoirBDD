@@ -17,3 +17,4 @@ flowchart LR
 * Transformation de [`import_csv.py`](../import_csv.py) en chargeur officiel idempotent des 2 CSV + générateur exact de [`sql/02_seed.sql`](../sql/02_seed.sql).
 * Adaptation de [`sql/03_queries.sql`](../sql/03_queries.sql), [`app.py`](../app.py) (filtrage des 279 missions, 3 états actualisés, Dijkstra sur les vrais astres) et [`insertion_echantillon.py`](../insertion_echantillon.py) (UPSERT sur la vraie mission `Chang'e 5`).
 * Mise à jour complète de la documentation (`DIAGRAMME.md`, `README.md`, `docs/`) incluant l'explication détaillée des 5 clauses `ON DELETE` et des mots-clés PostgreSQL (`description` vs `user`).
+* Intégration complète des transactions explicites (`BEGIN`/`COMMIT` dans `01_schema.sql` et `02_seed.sql`, `with conn.transaction():` dans `import_csv.py`), ajout de la démonstration interactive ACID (option `13` de `app.py` avec 2 connexions simultanées) et rédaction de [`docs/transactions-et-acid.md`](transactions-et-acid.md).

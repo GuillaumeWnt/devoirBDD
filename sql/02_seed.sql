@@ -11,6 +11,10 @@
 -- Régénération : uv run python import_csv.py --generate-seed
 -- ====================================================================
 
+-- Transaction atomique ACID : tout le jeu initial est inséré en un bloc,
+-- ou totalement annulé (ROLLBACK) en cas d'erreur de contrainte.
+BEGIN;
+
 -- 1. profil
 INSERT INTO profil (nom_profil, peut_ecrire, peut_supprimer, description) VALUES
 ('administrateur', TRUE,  TRUE,  'Accès complet : consultation, saisie, modification et suppression'),
@@ -422,3 +426,5 @@ FROM (VALUES
     ('STD-01-WLD', 'Poussières cométaires (comète Wild 2)',       0.01, 'Stardust')
 ) AS v(code_tube, type_roche, masse_grammes, nom_mission)
 INNER JOIN mission m ON m.nom_mission = v.nom_mission;
+
+COMMIT;

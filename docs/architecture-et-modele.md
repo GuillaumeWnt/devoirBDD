@@ -49,6 +49,50 @@ Une interrogation fréquente lors de la lecture de [`sql/01_schema.sql`](../sql/
 | `role` | **Mot-clé non réservé (`U`)** | Utilisable sans guillemets comme nom de colonne dans PostgreSQL. |
 | `user` | **Mot-clé réservé (`R`)** | Interdit sans guillemets (entre en conflit avec la fonction SQL `USER` / `CURRENT_USER`). C'est pourquoi la table est nommée **`utilisateur`**. |
 
+### Parents vs Enfants : l'exemple central de la table `mission`
+
+En SQL relationnel, les notions de **table parente** et de **table enfant** sont définies uniquement par **l'emplacement de la clé étrangère (`FOREIGN KEY`)** :
+* **Table enfant** = celle qui **porte la colonne `FK`** (`REFERENCES ...`) et pointe vers le parent.
+* **Table parente** = celle dont la clé primaire (`PK`) est pointée par l'enfant.
+
+```mermaid
+flowchart LR
+    CC["corps_celeste<br/>(Parent de mission)"]
+    UT["utilisateur<br/>(Parent de mission)"]
+    MI["mission<br/>porte id_corps & id_responsable"]
+    MI_IN["mission_instrument<br/>(Enfant — porte id_mission)"]
+    ECH["echantillon<br/>(Enfant — porte id_mission UNIQUE)"]
+
+    MI -->|"FK id_corps"| CC
+    MI -->|"FK id_responsable"| UT
+    MI_IN -->|"FK id_mission"| MI
+    ECH -->|"FK id_mission (1:1)"| MI
+```
+
+1. **Asymétrie au stockage (`CREATE TABLE`, `INSERT`, `DELETE`) :**
+   * `mission` n'est **pas** reliée de la même manière à ses 2 parents et à ses 2 enfants : elle stocke physiquement les clés de ses 2 parents (`id_corps`, `id_responsable`), mais ne contient **aucune colonne** mentionnant ses 2 enfants (`mission_instrument`, `echantillon`).
+   * **Pourquoi ?** À cause de la **1NF** (pas de liste dans une cellule) : une mission a au plus 1 astre cible (1 case suffit), mais peut avoir `0`, `1`, `3` ou `10` instruments. En `1:N`, la `FK` vit donc **toujours du côté enfant (`N`)**, jamais du côté parent (`1`).
+2. **Symétrie en lecture (`SELECT ... JOIN`) :**
+   * Même si `mission` ne contient pas de colonne vers ses enfants, une jointure lit le lien dans **les deux sens** :
+     ```sql
+     -- Depuis mission, voir ses enfants (NULL si aucun échantillon)
+     SELECT m.nom_mission, e.code_tube
+     FROM mission m
+     LEFT JOIN echantillon e ON m.id_mission = e.id_mission;
+     ```
+3. **Pourquoi ne pas inverser la parentalité dans la relation `1:1` (`mission` 🡘 `echantillon`) ?**
+   Contrairement à une `1:N` (non inversible), une relation `1:1` pourrait techniquement placer `id_echantillon UNIQUE` dans `mission` au lieu de `id_mission NOT NULL UNIQUE` dans `echantillon`. Pourtant, garder **`mission` comme parent et `echantillon` comme enfant** est bien supérieur pour 5 raisons :
+
+   | Critère | Actuel : `id_mission` dans `echantillon` *(recommandé)* | Inversé : `id_echantillon` dans `mission` |
+   | :--- | :--- | :--- |
+   | **Colonnes `NULL`** | **0 `NULL`** : seules les missions ayant un échantillon ont une ligne dans `echantillon`. | **274 `NULL` sur 279 lignes** dans `mission` (98 % de vide). |
+   | **Existence métier** | `id_mission NOT NULL` interdit en SQL tout échantillon orphelin sans mission. | On pourrait insérer un échantillon seul sans jamais le relier à une mission. |
+   | **Ordre de vie** | Naturel : on insère `mission` au lancement, puis `echantillon` plus tard sans modifier `mission`. | Oblige à créer `mission` (`NULL`), créer `echantillon`, puis faire un `UPDATE` sur `mission`. |
+   | **Suppression (`ON DELETE`)** | `ON DELETE CASCADE` nettoie l'échantillon quand on supprime sa mission. | Supprimer une mission laisserait un échantillon orphelin en base. |
+   | **Évolutivité (`1:1` ➔ `1:N`)** | Retirer une seule contrainte `UNIQUE` suffit si une mission collecte plusieurs échantillons. | Restructuration complète nécessaire (migration de la colonne `FK`). |
+
+   > **Règle d'or pour une `1:1` optionnelle (`1` ➔ `0..1`) :** toujours placer la clé étrangère `NOT NULL UNIQUE` **du côté optionnel / dépendant** (celui qui ne peut pas exister seul : ici `echantillon`).
+
 ---
 
 ## 3. Comprendre les clauses `ON DELETE` en PostgreSQL
@@ -74,6 +118,15 @@ Lorsqu'une table enfant possède une clé étrangère (`FOREIGN KEY`) pointant v
 | `mission_instrument.id_mission -> mission` | **`ON DELETE CASCADE`** | Supprimer une mission (ex. en démo CLI) nettoie automatiquement ses affectations dans la table de liaison `M:N`. |
 | `echantillon.id_mission -> mission` | **`ON DELETE CASCADE`** | Un échantillon `1:1` dépend entièrement de sa mission : supprimer la mission supprime son échantillon associé. |
 | `trajectoire_orbitale.(depart/arrivee) -> corps_celeste` | **`ON DELETE CASCADE`** | Une arête du graphe orbital n'a plus de sens si l'un de ses deux sommets est supprimé. |
+
+### Ordre des `DROP TABLE` et rôle de `DROP TABLE ... CASCADE`
+
+* **Ordre de suppression (`01_schema.sql`, lignes 14–22) :** on supprime toujours les tables **enfants avant les parents** (ordre inverse de `CREATE TABLE`), des « feuilles » vers les « fondations » :
+  1. Feuilles (personne ne pointe vers elles) : `echantillon`, `mission_instrument`, `trajectoire_orbitale`
+  2. Intermédiaires : `instrument_scientifique`, `mission`, puis `utilisateur`
+  3. Fondations (ne pointent vers rien) : `profil`, `corps_celeste`
+* **Pourquoi garder `CASCADE` malgré le bon ordre ?** Si la base ne contient que ces 8 tables, le bon ordre suffit déjà. `DROP TABLE ... CASCADE` sert de **filet de sécurité** au cas où une vue (`CREATE VIEW`), un trigger ou une table de test externe référencerait l'une des tables lors d'une réinitialisation.
+* **Ne pas confondre :** `DROP TABLE ... CASCADE` supprime les **objets dépendants du schéma** (contraintes FK, vues), tandis que `ON DELETE CASCADE` supprime des **lignes de données**.
 
 ---
 
@@ -124,3 +177,16 @@ flowchart LR
 ```
 
 * [`import_csv.py`](../import_csv.py) sert à la fois de **chargeur direct idempotent** des 2 CSV dans PostgreSQL (`ON CONFLICT ... DO UPDATE`, priorité aux CSV) et de **générateur exact** de [`sql/02_seed.sql`](../sql/02_seed.sql) (`--generate-seed`) pour que le déploiement pur SQL (`01_schema.sql` ➔ `02_seed.sql` ➔ `03_queries.sql`) fonctionne sans étape préalable.
+* **Pourquoi Python (`import_csv.py`) plutôt que `COPY` / `\copy` directement dans le fichier `.sql` ?**
+  * `COPY ... FROM '/chemin/absolu'` s'exécute côté **serveur** PostgreSQL (chemin absolu dépendant de la machine et droits système `postgres`, donc fragile en binôme).
+  * `\copy ... FROM 'data/...'` est une méta-commande propre au terminal **`psql`** (elle échoue dans pgAdmin Query Tool ou via `psycopg`).
+  * Surtout, nos 2 CSV demandent des transformations (filtrer 14 colonnes sur 26, rattacher `'Earth / near-Earth space'` à `'Earth'`, extraire les 6 cibles non-planétaires, convertir les chaînes vides en `NULL` et résoudre `id_corps`). Python réalise tout cela automatiquement sans jamais rien recopier à la main.
+
+---
+
+## 7. Transactions SQL et garanties ACID
+
+* **Scripts SQL atomiques :** [`sql/01_schema.sql`](../sql/01_schema.sql) (DDL transactionnel propre à PostgreSQL) et [`sql/02_seed.sql`](../sql/02_seed.sql) sont encadrés par `BEGIN; ... COMMIT;` afin qu'aucune exécution partielle ne laisse la base dans un état incohérent.
+* **Import CSV atomique :** [`import_csv.py`](../import_csv.py) utilise `with conn.transaction():` pour synchroniser ensemble les 15 corps célestes et 279 missions.
+* **Démonstration ACID en direct :** l'option **`13`** de [`app.py`](../app.py) illustre concrètement **Atomicité** (`ROLLBACK` sur échec), **Cohérence** (`CHECK (masse_grammes > 0)`), **Isolation** (2e connexion PostgreSQL simultanée ne voyant pas les écritures avant `COMMIT`) et **Durabilité** (données visibles et persistées après `COMMIT`).
+* 👉 Pour le cours complet (`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, niveaux d'isolation et exemples SQL/Python), voir [`docs/transactions-et-acid.md`](transactions-et-acid.md).
