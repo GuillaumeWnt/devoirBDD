@@ -93,6 +93,37 @@ flowchart LR
 
    > **Règle d'or pour une `1:1` optionnelle (`1` ➔ `0..1`) :** toujours placer la clé étrangère `NOT NULL UNIQUE` **du côté optionnel / dépendant** (celui qui ne peut pas exister seul : ici `echantillon`).
 
+### Combinatoire des cardinalités ERD et limites des mots-clés SQL
+
+#### 1. Pourquoi il n'y a que 4 extrémités valides (et non $3^2 = 9$)
+Sur une extrémité de lien, les 2 positions n'ont pas le même rôle :
+* **Position 1 — Minimum** (côté trait) : ne peut valoir que **`0` (`o`)** ou **`1` (`|`)** *(un minimum ne peut jamais être `N` `{`)*.
+* **Position 2 — Maximum** (collée à la table) : ne peut valoir que **`1` (`|`)** ou **`N` (`{`)** *(un maximum ne peut jamais être `0` `o`, sinon aucun lien n'existerait)*.
+
+Chaque extrémité admet donc exactement **$2 \times 2 = 4$ formes valides** (`0..1`, `1..1`, `0..N`, `1..N`), soit **$4 \times 4 = 16$ combinaisons théoriques** pour un lien complet.
+
+#### 2. Les 4 seules liaisons exprimables par des mots-clés simples dans `CREATE TABLE`
+Avec **une seule clé étrangère** dans la table enfant, la liaison de base est **`|o--o{`**. Seuls deux mots-clés SQL (`NOT NULL` et `UNIQUE`) la modifient directement :
+
+| Déclaration de la `FK` dans la table `enfant` | Liaison ERD | Effet exact |
+| :--- | :---: | :--- |
+| `id_parent INTEGER REFERENCES parent(id)` | **`\|o--o{`** | Liaison de base : parent optionnel (`0..1`), `0..N` enfants |
+| `id_parent INTEGER NOT NULL REFERENCES parent(id)` | **`\|\|--o{`** | `NOT NULL` transforme `\|o` ➔ **`\|\|`** (parent obligatoire) |
+| `id_parent INTEGER UNIQUE REFERENCES parent(id)` | **`\|o--o\|`** | `UNIQUE` transforme `o{` ➔ **`o\|`** (au plus 1 enfant par parent) |
+| `id_parent INTEGER NOT NULL UNIQUE REFERENCES parent(id)` | **`\|\|--o\|`** | Les deux combinés : relation `1:1` optionnelle (ex. `MISSION \|\|--o\| ECHANTILLON`) |
+
+#### 3. Qu'en est-il des 12 autres combinaisons mathématiques ?
+Aucun mot-clé supplémentaire sur une colonne `FK` ne permet de les obtenir directement — elles se répartissent en **deux cas** :
+
+1. **Obtenir `N` des deux côtés (`M:N`, ex. `}o--o{`) :**
+   * Impossible avec une seule colonne `FK` (violation de la **1NF** : pas de liste d'IDs dans une cellule).
+   * **Solution relationnelle :** créer une **table d'association** (comme `mission_instrument` ou `trajectoire_orbitale`) qui décompose la `M:N` en deux liens `\|\|--o{` et `}o--\|\|`.
+2. **Passer le minimum côté enfant de `0` à `1` (`o{` ➔ `\|{` ou `o\|` ➔ `\|\|`, soit « au moins 1 enfant obligatoire par parent ») :**
+   * **Aucun mot-clé DDL simple n'existe en PostgreSQL** dans `CREATE TABLE` pour imposer `min = 1` côté enfant, à cause du **problème de l'œuf et de la poule** : impossible d'insérer le parent avant son 1er enfant, et impossible d'insérer l'enfant avant son parent !
+   * **Solutions en pratique :**
+     * **`1:N` avec au moins 1 enfant (`\|\|--\|{`)** : utiliser un **`CONSTRAINT TRIGGER ... DEFERRABLE INITIALLY DEFERRED`** vérifié uniquement au moment du **`COMMIT`** d'une transaction (`BEGIN; INSERT parent; INSERT enfant; COMMIT;`), ou imposer la création groupée côté application Python dans `with conn.transaction():` (comme le Mode 2 de l'option `13` dans [`app.py`](../app.py)).
+     * **`1:1` stricte obligatoire des 2 côtés (`\|\|--\|\|`)** : en modélisation 3NF, fusionner les deux tables en une seule (sauf besoin spécifique de sécurité ou de partitionnement vertical).
+
 ---
 
 ## 3. Comprendre les clauses `ON DELETE` en PostgreSQL

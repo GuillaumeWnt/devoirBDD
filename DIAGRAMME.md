@@ -35,8 +35,10 @@ Chaque extrémité d'un lien combine **2 symboles** : le plus éloigné de la ta
 | `\|{` *(1 trait + patte d'oie)* | **`1..N`** | Au moins 1, jusqu'à plusieurs | Non utilisé ici car un parent peut exister avant d'avoir des enfants. |
 
 > 💡 **Traduction directe dans le code SQL ([`sql/01_schema.sql`](sql/01_schema.sql)) :**
-> * **`||` côté parent** = la colonne clé étrangère dans la table enfant possède **`NOT NULL`** (parent obligatoire, ex. `utilisateur.id_profil INTEGER NOT NULL`).
-> * **`|o` côté parent** = la colonne clé étrangère dans la table enfant **n'a pas `NOT NULL`** (parent optionnel / nullable, ex. `mission.id_responsable INTEGER`).
+> Une clé étrangère simple (`REFERENCES`) crée par défaut la liaison **`|o--o{`**. Deux mots-clés dans la table **enfant** la modifient directement :
+> * **`NOT NULL`** change le minimum côté parent : `|o` ➔ **`||`** (parent obligatoire).
+> * **`UNIQUE`** change le maximum côté enfant : `o{` ➔ **`o|`** (au plus 1 enfant par parent).
+> * *(Les 4 combinaisons SQL natives, le cas `M:N` et pourquoi `|{` / `||` côté enfant n'a pas de mot-clé simple sont détaillés dans [`docs/architecture-et-modele.md`](docs/architecture-et-modele.md#combinatoire-des-cardinalités-erd-et-limites-des-mots-clés-sql)).*
 
 ---
 
