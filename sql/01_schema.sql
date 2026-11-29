@@ -51,6 +51,7 @@ CREATE TABLE utilisateur (
     username VARCHAR(60) NOT NULL UNIQUE,
     nom_complet VARCHAR(100) NOT NULL,
     password_hash VARCHAR(64) NOT NULL,
+    -- NOT NULL sur cette FK => lien '||' côté parent (PROFIL) : 1 utilisateur a obligatoirement 1 profil
     id_profil INTEGER NOT NULL REFERENCES profil (id_profil) ON DELETE RESTRICT
 );
 
@@ -89,6 +90,7 @@ CREATE TABLE corps_celeste (
 -- --------------------------------------------------------------------
 CREATE TABLE trajectoire_orbitale (
     id_trajectoire SERIAL PRIMARY KEY,
+    -- NOT NULL sur les 2 FK => liens '||' côté parent (CORPS_CELESTE) : départ et arrivée obligatoires
     id_corps_depart INTEGER NOT NULL REFERENCES corps_celeste (id_corps) ON DELETE CASCADE,
     id_corps_arrivee INTEGER NOT NULL REFERENCES corps_celeste (id_corps) ON DELETE CASCADE,
     delta_v_ms NUMERIC(9, 2) NOT NULL CHECK (delta_v_ms > 0),
@@ -116,6 +118,8 @@ CREATE TABLE mission (
     echec_lancement BOOLEAN NOT NULL DEFAULT FALSE,
     lanceur VARCHAR(60),
     masse_kg NUMERIC(10, 2) CHECK (masse_kg > 0),
+    -- Absence de NOT NULL (FK nullable) => liens '|o' (0..1) côté parents (CORPS_CELESTE et UTILISATEUR) :
+    -- une mission peut ne pas avoir de cible planétaire (NULL) ni de responsable assigné (NULL).
     id_corps INTEGER REFERENCES corps_celeste (id_corps) ON DELETE RESTRICT,
     id_responsable INTEGER REFERENCES utilisateur (id_utilisateur) ON DELETE SET NULL
 );
@@ -135,6 +139,7 @@ CREATE TABLE instrument_scientifique (
 -- Relie les missions réelles du CSV aux instruments embarqués et leur rôle
 -- --------------------------------------------------------------------
 CREATE TABLE mission_instrument (
+    -- NOT NULL sur les 2 FK => liens '||' côté parents (MISSION et INSTRUMENT_SCIENTIFIQUE)
     id_mission INTEGER NOT NULL REFERENCES mission (id_mission) ON DELETE CASCADE,
     id_instrument INTEGER NOT NULL REFERENCES instrument_scientifique (id_instrument) ON DELETE RESTRICT,
     role VARCHAR(100) NOT NULL,
@@ -150,6 +155,7 @@ CREATE TABLE echantillon (
     code_tube VARCHAR(40) NOT NULL UNIQUE,
     type_roche VARCHAR(100) NOT NULL,
     masse_grammes NUMERIC(10, 2) NOT NULL CHECK (masse_grammes > 0),
+    -- NOT NULL => '||' côté parent (MISSION) ; UNIQUE => 'o|' côté enfant (ECHANTILLON, au plus 1 par mission)
     id_mission INTEGER NOT NULL UNIQUE REFERENCES mission (id_mission) ON DELETE CASCADE
 );
 

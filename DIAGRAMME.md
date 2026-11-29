@@ -34,6 +34,10 @@ Chaque extrémité d'un lien combine **2 symboles** : le plus éloigné de la ta
 | `o{` *(boule blanche + patte d'oie)* | **`0..N`** | Aucun ou plusieurs | Côté `MISSION` : un astre a **0** mission (`Uranus`, `Neptune`) ou **plusieurs** (`Moon`, `Mars`). |
 | `\|{` *(1 trait + patte d'oie)* | **`1..N`** | Au moins 1, jusqu'à plusieurs | Non utilisé ici car un parent peut exister avant d'avoir des enfants. |
 
+> 💡 **Traduction directe dans le code SQL ([`sql/01_schema.sql`](sql/01_schema.sql)) :**
+> * **`||` côté parent** = la colonne clé étrangère dans la table enfant possède **`NOT NULL`** (parent obligatoire, ex. `utilisateur.id_profil INTEGER NOT NULL`).
+> * **`|o` côté parent** = la colonne clé étrangère dans la table enfant **n'a pas `NOT NULL`** (parent optionnel / nullable, ex. `mission.id_responsable INTEGER`).
+
 ---
 
 ## 🗺️ 2. Diagramme Entité-Association (ERD — 8 tables)
