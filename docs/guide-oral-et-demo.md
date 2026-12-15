@@ -36,15 +36,16 @@
 
 ## 💻 Partie 2 — Scénario de démonstration finale (`app.py`, 7 décembre)
 
-### Avant d'entrer en salle (préparation en 2 minutes)
+### Avant d'entrer en salle (préparation en 30 secondes)
 
-Réinitialisez votre base locale avec les données propres issues des 2 CSV :
+Un seul fichier Python autonome ([`app.py`](../app.py)) crée et remplit directement la base `exploration_spatiale` (8 tables + 6 index + 15 astres + 279 missions) sans aucun fichier externe :
 
 ```powershell
-psql -h localhost -U postgres -d exploration_spatiale -v ON_ERROR_STOP=1 -f ./sql/01_schema.sql
-psql -h localhost -U postgres -d exploration_spatiale -v ON_ERROR_STOP=1 -f ./sql/02_seed.sql
 uv run python app.py
+# Ou avec venv + pip : python app.py
 ```
+
+*(Au lancement, si la base existe déjà, confirmez `o` pour la réinitialiser proprement, ou utilisez l'option **`15`** dans le menu en administrateur.)*
 
 ### Déroulé recommandé étape par étape (couvre 100 % de la grille)
 
@@ -79,9 +80,13 @@ uv run python app.py
      * `Earth (#3)` ➔ `Jupiter (#5)` critère **`2` (durée)** ➔ `Earth -> Mars -> Jupiter` (`1 160 j`, `18 800 m/s`).
      * Bonus : `Earth (#3)` ➔ `Neptune (#8)` ➔ `Earth -> Jupiter -> Saturn -> Uranus -> Neptune` (Grand Tour planétaire).
 
-7. **Démontrer les transactions SQL et les 4 propriétés ACID (bonus très apprécié) :**
+7. **Démontrer les transactions SQL et les 4 propriétés ACID (option `13`) :**
    * Option **`13`** ➔ Choix **`1`** (**Démo `ROLLBACK`**, 0 saisie, 0 trace laissée) : montre en direct l'insertion temporaire, la **2e connexion** qui voit `0` ligne avant `COMMIT` (**Isolation**), le rejet `CHECK (masse_grammes > 0)` (**Cohérence**), le `ROLLBACK` automatique puis `0` ligne restante (**Atomicité**).
    * Option **`13`** ➔ Choix **`2`** (**Démo `COMMIT` multi-tables**) : crée `mission` + `mission_instrument` + `echantillon` en une seule transaction atomique, puis prouve que la 2e connexion passe de `0` à `1` ligne dès le `COMMIT` (**Durabilité**). *(Détails dans [`docs/transactions-et-acid.md`](transactions-et-acid.md)).*
+
+8. **Démontrer l'indexation PostgreSQL et `EXPLAIN ANALYZE` (option `14`) :**
+   * Option **`14`** ➔ Choix **`1`** : affiche tous les index actifs du schéma `public` en distinguant les index implicites (`PK` / `UNIQUE`) des **6 index secondaires explicites** ajoutés dans le schéma.
+   * Option **`14`** ➔ Choix **`2`** : crée une `TEMP TABLE telemetrie_spatiale` (sans altérer les 8 tables de `public`), compare `EXPLAIN (ANALYZE, VERBOSE, BUFFERS)` **Avant** (`Seq Scan`) et **Après** `CREATE INDEX` (`Index Scan`) et calcule le facteur d'accélération et le poids disque. *(Version complète 1 000 000 lignes dans [`sql/04_index_explain.sql`](../sql/04_index_explain.sql)).*
 
 ---
 
@@ -95,5 +100,6 @@ uv run python app.py
 | **Pourquoi `profil` est séparée de `utilisateur` et pourquoi pas `user` ?** | Séparer `profil` évite la dépendance transitive des droits (3NF). Et dans PostgreSQL, `user` est un mot-clé réservé (`R`), alors que `description` n'est pas un mot-clé PostgreSQL. |
 | **Pourquoi `md5()` et quelles sont ses limites ?** | `md5()` est natif PostgreSQL et correspond à l'exemple du cours pour ne jamais stocker de mot de passe en clair. En production, on utiliserait un hash lent et salé (**Argon2** / **bcrypt**). |
 | **Comment le graphe autorise-t-il le double sens asymétrique ?** | `trajectoire_orbitale` a `UNIQUE (id_corps_depart, id_corps_arrivee)` + `CHECK (id_corps_depart <> id_corps_arrivee)` : `(Earth, Moon)` et `(Moon, Earth)` sont deux arêtes distinctes avec leurs propres poids `delta_v_ms` et `duree_jours`. |
-| **Que signifie ACID et comment le montrez-vous dans votre projet ?** | **A**tomicité (tout ou rien via `BEGIN`/`ROLLBACK` dans `01_schema.sql`, `02_seed.sql`, `import_csv.py` et `app.py` option `13`), **C**ohérence (contraintes `PK`/`FK`/`UNIQUE`/`CHECK`), **I**solation (prouvée par une 2e connexion voyant `0` ligne avant `COMMIT` en `READ COMMITTED`) et **D**urabilité (écriture journalisée WAL après `COMMIT`). |
+| **Que signifie ACID et comment le montrez-vous dans votre projet ?** | **A**tomicité (tout ou rien via `BEGIN`/`ROLLBACK` dans `01_schema.sql`, `02_seed.sql`, `initialiser_bdd()` et `app.py` option `13`), **C**ohérence (contraintes `PK`/`FK`/`UNIQUE`/`CHECK`), **I**solation (prouvée par une 2e connexion voyant `0` ligne avant `COMMIT` en `READ COMMITTED`) et **D**urabilité (écriture journalisée WAL après `COMMIT`). |
+| **Pourquoi avoir ajouté 6 index secondaires et comment prouvez-vous leur impact ?** | PostgreSQL crée des index B-Tree implicites pour `PK` et `UNIQUE`, mais **pas** pour les `FOREIGN KEY`. On ajoute donc 6 index non redondants (FK, partiel `WHERE`, composite, graphe/M:N inversés) et on prouve l'impact chiffré `Seq Scan` ➔ `Index Scan` via `EXPLAIN (ANALYZE, VERBOSE, BUFFERS)` (option `14` de `app.py` et `sql/04_index_explain.sql`). |
 | **Dans la relation `1:1`, pourquoi placer la clé étrangère dans `echantillon` plutôt que dans `mission` ?** | Parce qu'`echantillon` est le côté **optionnel et dépendant** (`0..1`) : cela évite 274 `NULL` dans `mission`, empêche un échantillon orphelin (`NOT NULL`), permet `ON DELETE CASCADE` à la suppression d'une mission et facilite le passage ultérieur en `1:N` (en retirant juste `UNIQUE`). |

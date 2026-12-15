@@ -7,9 +7,10 @@ description: Conventions PostgreSQL et normalisation 3NF du projet Exploration S
 # Règles SQL & Modélisation PostgreSQL (3NF)
 
 1. **Ordre des scripts dans `sql/` :**
-   - `01_schema.sql` : nettoyage initial (`DROP TABLE IF EXISTS ... CASCADE` en ordre inverse des dépendances) puis création des tables et contraintes.
+   - `01_schema.sql` : nettoyage initial (`DROP TABLE IF EXISTS ... CASCADE` en ordre inverse des dépendances), création des 8 tables, contraintes et 6 index secondaires pertinents.
    - `02_seed.sql` : insertion de données cohérentes respectant les clés étrangères et l'unicité `1:1`.
    - `03_queries.sql` : requêtes de lecture uniquement (`SELECT`), sans effets de bord destructeurs.
+   - `04_index_explain.sql` : audit des index de `public` et benchmark `EXPLAIN (ANALYZE, VERBOSE, BUFFERS)` sur table temporaire (`CREATE TEMP TABLE`).
 2. **Normalisation 3NF & Contraintes :**
    - Chaque table possède une clé primaire explicite (`SERIAL PRIMARY KEY` ou clé composite `(id_mission, id_instrument)`).
    - Conserver la relation `1:1` sur `echantillon.id_mission` via `NOT NULL UNIQUE REFERENCES mission (id_mission)`.

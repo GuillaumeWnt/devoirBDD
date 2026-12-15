@@ -8,7 +8,6 @@
 --   - Tables absentes des CSV (consignes du cours) : profil, utilisateur
 --     (md5), trajectoire_orbitale (graphe), instrument_scientifique,
 --     mission_instrument (M:N) et echantillon (1:1 sur missions réelles)
--- Régénération : uv run python import_csv.py --generate-seed
 -- ====================================================================
 
 -- Transaction atomique ACID : tout le jeu initial est inséré en un bloc,
@@ -23,7 +22,7 @@ INSERT INTO profil (nom_profil, peut_ecrire, peut_supprimer, description) VALUES
 
 -- 2. utilisateur (mots de passe jamais en clair : empreinte md5())
 INSERT INTO utilisateur (username, nom_complet, password_hash, id_profil) VALUES
-('tlenfant', 'Thomas Lenfant',         md5('password'),   1),
+('tlenfant', 'Thibault Lenfant',       md5('password'),   1),
 ('admin',    'Administrateur Mission', md5('admin123'),   1),
 ('s.curie',  'Sophie Curie',           md5('science123'), 2),
 ('invite',   'Observateur Public',     md5('invite123'),  3);

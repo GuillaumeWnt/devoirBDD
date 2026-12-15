@@ -47,7 +47,7 @@ flowchart LR
 
 | Lettre | Propriété | Définition simple | Comment elle est mise en œuvre dans notre projet |
 | :---: | :--- | :--- | :--- |
-| **A** | **Atomicité** (*Atomicity*) | **Tout ou rien** : soit toutes les requêtes de la transaction réussissent (`COMMIT`), soit aucune n'est appliquée (`ROLLBACK`). | • [`sql/01_schema.sql`](../sql/01_schema.sql) et [`sql/02_seed.sql`](../sql/02_seed.sql) sont encadrés par `BEGIN; ... COMMIT;`.<br/>• [`import_csv.py`](../import_csv.py) synchronise les 15 corps et 279 missions dans un seul `with conn.transaction():`.<br/>• [`app.py`](../app.py) option **`13` (Mode 1)** prouve qu'un échec à l'étape 2 annule automatiquement la mission insérée à l'étape 1. |
+| **A** | **Atomicité** (*Atomicity*) | **Tout ou rien** : soit toutes les requêtes de la transaction réussissent (`COMMIT`), soit aucune n'est appliquée (`ROLLBACK`). | • [`sql/01_schema.sql`](../sql/01_schema.sql) et [`sql/02_seed.sql`](../sql/02_seed.sql) sont encadrés par `BEGIN; ... COMMIT;`.<br/>• `initialiser_bdd()` dans [`app.py`](../app.py) crée les 8 tables, 6 index et 279 missions dans un seul `with conn.transaction():`.<br/>• [`app.py`](../app.py) option **`13` (Mode 1)** prouve qu'un échec à l'étape 2 annule automatiquement la mission insérée à l'étape 1. |
 | **C** | **Cohérence** (*Consistency*) | Une transaction fait toujours passer la base d'un état **valide** à un autre état **valide** : aucune règle d'intégrité ne peut être violée. | Toutes les contraintes de [`sql/01_schema.sql`](../sql/01_schema.sql) : `PRIMARY KEY`, `FOREIGN KEY` (`ON DELETE RESTRICT/CASCADE/SET NULL`), `UNIQUE` (relation `1:1` sur `echantillon.id_mission` et arêtes uniques `trajectoire_orbitale`), `NOT NULL`, `CHECK (masse_grammes > 0)`, `CHECK (id_corps_depart <> id_corps_arrivee)`. |
 | **I** | **Isolation** (*Isolation*) | Deux transactions exécutées en parallèle ne se perturbent pas : personne ne voit les écritures provisoires d'une autre transaction non validée. | [`app.py`](../app.py) option **`13`** ouvre une **2e connexion PostgreSQL indépendante** pendant la transaction : elle voit **`0` ligne** avant `COMMIT` (pas de *dirty read*), puis **`1` ligne** juste après `COMMIT`. |
 | **D** | **Durabilité** (*Durability*) | Dès que `COMMIT` est confirmé, les données sont **gravées sur disque** et survivent à une coupure de courant ou un arrêt brutal du serveur. | PostgreSQL écrit chaque validation dans son journal **WAL** (*Write-Ahead Log*) avant de confirmer `COMMIT`. Après fermeture/réouverture de connexion dans `app.py`, la donnée commitée est toujours présente. |
@@ -66,10 +66,10 @@ flowchart LR
 
 ## 4. Comment Python (`psycopg` v3) gère les transactions
 
-Dans [`db.py`](../db.py), `psycopg.connect(...)` ouvre la connexion avec **`autocommit = False` par défaut** (recommandé en production comme en cours). Il existe deux façons de piloter une transaction en Python :
+Dans [`app.py`](../app.py), `connecter()` appelle `psycopg.connect(...)` avec **`autocommit = False` par défaut** (recommandé en production comme en cours). Il existe deux façons de piloter une transaction en Python :
 
 ### Méthode 1 — Gestion manuelle (`conn.commit()` / `conn.rollback()`)
-Utilisée dans [`insertion_echantillon.py`](../insertion_echantillon.py) et les opérations CRUD simples de [`app.py`](../app.py) :
+Utilisée dans les opérations CRUD simples de [`app.py`](../app.py) :
 
 ```python
 try:
@@ -82,7 +82,7 @@ except psycopg.Error as err:
 ```
 
 ### Méthode 2 — Bloc transactionnel explicite `with conn.transaction():` (recommandée en multi-tables)
-Utilisée dans [`import_csv.py`](../import_csv.py) et dans l'option **`13`** de [`app.py`](../app.py) :
+Utilisée dans `initialiser_bdd()` et dans l'option **`13`** de [`app.py`](../app.py) :
 
 ```python
 conn.rollback()  # Clôture un éventuel SELECT précédent pour démarrer un vrai BEGIN

@@ -179,7 +179,7 @@ flowchart LR
 
 > 💡 **Exemple concret Dijkstra dans [`app.py`](app.py) :**
 > Pour aller de **Earth** vers **Jupiter** :
-> * Chemin minimal en **énergie (`delta_v_ms`)** : `Earth -> Jupiter` (`16 500 m/s`, `1 800 j`).
+> * Chemin minimal en **budget de vitesse (`delta_v_ms`, en m/s)** : `Earth -> Jupiter` (`16 500 m/s`, `1 800 j`).
 > * Chemin minimal en **durée (`duree_jours`)** : `Earth -> Mars -> Jupiter` (`1 160 j`, `18 800 m/s`).
 
 ---
@@ -242,7 +242,7 @@ flowchart LR
 | `id_trajectoire` | `SERIAL` | `PK` | Identifiant unique de l'arête orientée |
 | `id_corps_depart` | `INTEGER` | `NOT NULL, FK -> corps_celeste` | Astre d'origine (`ON DELETE CASCADE`) |
 | `id_corps_arrivee` | `INTEGER` | `NOT NULL, FK -> corps_celeste` | Astre de destination (`ON DELETE CASCADE`, `<> id_corps_depart`) |
-| `delta_v_ms` | `NUMERIC(9,2)` | `NOT NULL, CHECK (> 0)` | Poids énergétique en m/s |
+| `delta_v_ms` | `NUMERIC(9,2)` | `NOT NULL, CHECK (> 0)` | Budget de variation de vitesse Δv en m/s (indépendant de la masse de la sonde) |
 | `duree_jours` | `NUMERIC(7,1)` | `NOT NULL, CHECK (> 0)` | Poids temporel en jours |
 | `type_transfert` | `VARCHAR(80)` | `NOT NULL` | Mécanique orbitale (`Transfert de Hohmann`, `Aérofreinage`...) |
 | *(Contrainte table)* | `UNIQUE` | `(id_corps_depart, id_corps_arrivee)` | Autorise le double sens (`A->B` et `B->A`) sans doublon |
@@ -284,3 +284,24 @@ flowchart LR
 | `type_roche` | `VARCHAR(100)` | `NOT NULL` | Nature géologique de la roche |
 | `masse_grammes` | `NUMERIC(10,2)` | `NOT NULL, CHECK (> 0)` | Masse prélevée en grammes |
 | `id_mission` | `INTEGER` | `NOT NULL, FK, UK -> mission` | Clé étrangère `UNIQUE` garantissant la relation `1:1` (`ON DELETE CASCADE`) |
+
+---
+
+## ⚡ 6. Stratégie d'indexation PostgreSQL
+
+### 6.1 Index secondaires explicites sur les 8 tables 3NF ([`sql/01_schema.sql`](sql/01_schema.sql))
+
+> 💡 **Règle PostgreSQL :** toutes les contraintes `PRIMARY KEY` et `UNIQUE` (par ex. `mission.nom_mission`, `echantillon.id_mission`, `trajectoire_orbitale (id_corps_depart, id_corps_arrivee)`) possèdent déjà un **index B-Tree implicite** créé automatiquement. En revanche, PostgreSQL n'indexe **pas** les clés étrangères (`FOREIGN KEY`) par défaut : les 6 index explicites ci-dessous complètent le schéma sans aucun doublon.
+
+| Index (`public`) | Table & Colonnes | Type / Stratégie | Rôle principal |
+| :--- | :--- | :--- | :--- |
+| `idx_utilisateur_id_profil` | `utilisateur (id_profil)` | B-Tree (FK) | Jointure auth `utilisateur <-> profil` et contrôle `ON DELETE RESTRICT`. |
+| `idx_mission_id_corps` | `mission (id_corps)` | B-Tree (FK) | Jointures des 3 états SQL (`corps_celeste <-> mission`) et `ON DELETE RESTRICT`. |
+| `idx_mission_id_responsable` | `mission (id_responsable) WHERE id_responsable IS NOT NULL` | **Index partiel** | N'indexe que les missions ayant un responsable assigné (~3 % des 279 missions). |
+| `idx_mission_pays_date` | `mission (pays_operateur, date_lancement DESC)` | **Index composite** | Filtres/bilans par pays ou agence et tri chronologique inversé. |
+| `idx_trajectoire_arrivee_depart` | `trajectoire_orbitale (id_corps_arrivee, id_corps_depart)` | **Graphe inversé** | Complète `UNIQUE (depart, arrivee)` pour les arêtes **entrantes** et la détection du double sens. |
+| `idx_mission_instrument_instrument` | `mission_instrument (id_instrument)` | **M:N inversé** | Complète `PK (id_mission, id_instrument)` pour la recherche par instrument et `ON DELETE RESTRICT`. |
+
+### 6.2 Audit `EXPLAIN` & benchmark volumétrique ([`sql/04_index_explain.sql`](sql/04_index_explain.sql))
+
+Pour comparer concrètement `Seq Scan` et `Index Scan` sur **1 000 000 de lignes** sans ajouter de schéma supplémentaire ni altérer les 8 tables permanentes de `public`, [`sql/04_index_explain.sql`](sql/04_index_explain.sql) (et l'option `14` de [`app.py`](app.py)) crée une **table temporaire de session** (`CREATE TEMP TABLE telemetrie_spatiale`), peuplée via `generate_series(...)` et automatiquement libérée à la fermeture de la session.

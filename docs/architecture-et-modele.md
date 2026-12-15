@@ -183,7 +183,7 @@ CONSTRAINT chk_corps_differents CHECK (id_corps_depart <> id_corps_arrivee)
 
 ## 5. Profils utilisateurs et sécurité des mots de passe
 
-1. **Secrets infrastructure (`.env`)** : le mot de passe PostgreSQL local (`PGPASSWORD`) vit uniquement dans `.env` (ignoré par `.gitignore`), chargé par [`db.py`](../db.py).
+1. **Configuration PostgreSQL pédagogique (`DB_CONFIG`)** : pour rester minimaliste et autonome dans le cadre du cours, la connexion PostgreSQL est centralisée dans `DB_CONFIG` en tête de [`app.py`](../app.py) sans `.env` ni `python-dotenv` *(à remplacer par des variables d'environnement en production)*.
 2. **Authentification applicative (`utilisateur` + `profil`)** :
    * Les mots de passe ne sont **jamais stockés en clair** ; PostgreSQL stocke `md5(mot_de_passe)` dans `utilisateur.password_hash`.
    * La connexion vérifie `WHERE u.username = %s AND u.password_hash = md5(%s)` et charge les droits (`peut_ecrire`, `peut_supprimer`) depuis `profil`.
@@ -191,33 +191,22 @@ CONSTRAINT chk_corps_differents CHECK (id_corps_depart <> id_corps_arrivee)
 
 ---
 
-## 6. Architecture logicielle Python et synchronisation CSV
+## 6. Architecture logicielle Python autonome (`app.py`)
 
 ```mermaid
 flowchart LR
-    CSV1["data/aidb-solar-system-planets.csv<br/>(9 planètes)"] --> IMP["import_csv.py"]
-    CSV2["data/aidb-lunar-and-planetary-missions.csv<br/>(279 missions)"] --> IMP
-    IMP -->|"--generate-seed"| SEED["sql/02_seed.sql"]
-    IMP -->|"Import idempotent ON CONFLICT"| PG[("PostgreSQL<br/>exploration_spatiale (8 tables)")]
-    ENV[".env (local)"] --> DB["db.py<br/>DbConfig + ouvrir_connexion()"]
-    DB --> APP["app.py<br/>CLI : Auth MD5, CRUD, 3 états, Dijkstra"]
-    DB --> INS["insertion_echantillon.py<br/>UPSERT 1:1 (Chang'e 5)"]
-    DB --> IMP
-    APP --> PG
-    INS --> PG
+    USER["Utilisateur CLI<br/>(identifiants + choix menu)"] --> APP["app.py (fichier unique)<br/>DB_CONFIG + SQL embarqué<br/>Auth MD5, CRUD, 3 états, Dijkstra, ACID, EXPLAIN"]
+    APP -->|"1. CREATE DATABASE auto<br/>2. SQL_SCHEMA + SQL_SEED<br/>3. Requêtes paramétrées (%s)"| PG[("PostgreSQL<br/>exploration_spatiale (8 tables + 6 index)")]
+    SQL["sql/01..04_*.sql & data/*.csv<br/>(livrables de référence)"] -.->|"Exécution psql optionnelle"| PG
 ```
 
-* [`import_csv.py`](../import_csv.py) sert à la fois de **chargeur direct idempotent** des 2 CSV dans PostgreSQL (`ON CONFLICT ... DO UPDATE`, priorité aux CSV) et de **générateur exact** de [`sql/02_seed.sql`](../sql/02_seed.sql) (`--generate-seed`) pour que le déploiement pur SQL (`01_schema.sql` ➔ `02_seed.sql` ➔ `03_queries.sql`) fonctionne sans étape préalable.
-* **Pourquoi Python (`import_csv.py`) plutôt que `COPY` / `\copy` directement dans le fichier `.sql` ?**
-  * `COPY ... FROM '/chemin/absolu'` s'exécute côté **serveur** PostgreSQL (chemin absolu dépendant de la machine et droits système `postgres`, donc fragile en binôme).
-  * `\copy ... FROM 'data/...'` est une méta-commande propre au terminal **`psql`** (elle échoue dans pgAdmin Query Tool ou via `psycopg`).
-  * Surtout, nos 2 CSV demandent des transformations (filtrer 14 colonnes sur 26, rattacher `'Earth / near-Earth space'` à `'Earth'`, extraire les 6 cibles non-planétaires, convertir les chaînes vides en `NULL` et résoudre `id_corps`). Python réalise tout cela automatiquement sans jamais rien recopier à la main.
+* **Un seul script Python ([`app.py`](../app.py))** : toute la logique applicative ainsi que le schéma complet (`SQL_SCHEMA`, 8 tables + 6 index) et le jeu de données complet (`SQL_SEED`, 15 corps célestes et 279 missions issues des 2 CSV de `data/`) sont embarqués directement dans `app.py`.
+* Au premier lancement, `app.py` crée automatiquement la base `exploration_spatiale` si elle n'existe pas encore, puis initialise schéma et données en une seule transaction ACID (`with conn.transaction():`). Les dossiers `sql/` et `data/` sont conservés comme fichiers de référence pour `psql` / pgAdmin.
 
 ---
 
-## 7. Transactions SQL et garanties ACID
+## 7. Transactions SQL, ACID et Indexation PostgreSQL
 
-* **Scripts SQL atomiques :** [`sql/01_schema.sql`](../sql/01_schema.sql) (DDL transactionnel propre à PostgreSQL) et [`sql/02_seed.sql`](../sql/02_seed.sql) sont encadrés par `BEGIN; ... COMMIT;` afin qu'aucune exécution partielle ne laisse la base dans un état incohérent.
-* **Import CSV atomique :** [`import_csv.py`](../import_csv.py) utilise `with conn.transaction():` pour synchroniser ensemble les 15 corps célestes et 279 missions.
-* **Démonstration ACID en direct :** l'option **`13`** de [`app.py`](../app.py) illustre concrètement **Atomicité** (`ROLLBACK` sur échec), **Cohérence** (`CHECK (masse_grammes > 0)`), **Isolation** (2e connexion PostgreSQL simultanée ne voyant pas les écritures avant `COMMIT`) et **Durabilité** (données visibles et persistées après `COMMIT`).
-* 👉 Pour le cours complet (`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, niveaux d'isolation et exemples SQL/Python), voir [`docs/transactions-et-acid.md`](transactions-et-acid.md).
+* **Scripts SQL atomiques :** [`sql/01_schema.sql`](../sql/01_schema.sql) (DDL transactionnel propre à PostgreSQL) et [`sql/02_seed.sql`](../sql/02_seed.sql) sont encadrés par `BEGIN; ... COMMIT;` ; dans [`app.py`](../app.py), l'initialisation utilise `with conn.transaction():`.
+* **Démonstration ACID en direct :** l'option **`13`** de [`app.py`](../app.py) illustre **Atomicité** (`ROLLBACK` sur échec), **Cohérence** (`CHECK (masse_grammes > 0)`), **Isolation** (2e connexion PostgreSQL simultanée voyant `0` ligne avant `COMMIT`) et **Durabilité** (`1` ligne visible après `COMMIT`). 👉 Voir [`docs/transactions-et-acid.md`](transactions-et-acid.md).
+* **Indexation & `EXPLAIN ANALYZE` :** [`sql/01_schema.sql`](../sql/01_schema.sql) (et `SQL_SCHEMA` dans `app.py`) crée **6 index secondaires** ciblés sur les clés étrangères, l'index partiel `WHERE id_responsable IS NOT NULL`, l'index composite `(pays_operateur, date_lancement DESC)` et les index inversés (graphe + `M:N`). [`sql/04_index_explain.sql`](../sql/04_index_explain.sql) et l'option **`14`** de [`app.py`](../app.py) mesurent l'accélération `Seq Scan` ➔ `Index Scan` via `EXPLAIN (ANALYZE, VERBOSE, BUFFERS)` sur une table temporaire `telemetrie_spatiale`.

@@ -6,8 +6,8 @@ description: Consulter avant tout commit, push Git ou ajout de configuration et 
 # Règles de Sécurité & Hygiène Git
 
 1. **Protection des secrets avant `git add` / `git commit` :**
-   - Vérifier via `git status` qu'aucun fichier sensible (`.env`, `.env.*` sauf `.env.example`, `*.key`, `*.pem`, `*.secret`) ni aucun environnement virtuel (`.venv/`, `venv/`) n'est suivi ou stagé.
-   - Si un identifiant ou mot de passe doit être ajouté à la configuration, l'ajouter uniquement sous forme de valeur factice dans `.env.example` et documenter son usage dans `README.md`.
+   - Vérifier via `git status` qu'aucun fichier sensible (`.env`, `.env.*`, `*.key`, `*.pem`, `*.secret`) ni aucun environnement virtuel (`.venv/`, `venv/`) n'est suivi ou stagé.
+   - Dans ce dépôt pédagogique, seul le mot de passe factice par défaut (`"postgres"`) dans `DB_CONFIG` de `app.py` est autorisé ; ne jamais pousser de vrai mot de passe personnel ou de production.
 2. **Cohérence des dépendances partagées :**
    - Vérifier que `pyproject.toml`, `uv.lock` et `requirements.txt` sont cohérents avant de pousser vers `origin`.
 3. **Conventional Commits :**

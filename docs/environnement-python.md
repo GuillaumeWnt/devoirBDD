@@ -20,7 +20,7 @@ Le dépôt embarque trois fichiers complémentaires à sa racine :
 
 | Fichier | Rôle | Utilisé par |
 | :--- | :--- | :--- |
-| `pyproject.toml` | Déclare le projet, la version Python minimale (`>=3.11`) et les dépendances directes (`psycopg[binary]`, `python-dotenv`). | `uv` et outils PEP 621 |
+| `pyproject.toml` | Déclare le projet, la version Python minimale (`>=3.11`) et la dépendance directe unique (`psycopg[binary]`). | `uv` et outils PEP 621 |
 | `uv.lock` | Verrouille les versions exactes et hashes de toutes les dépendances pour une reproductibilité stricte. | Développeur avec `uv` |
 | `requirements.txt` | Liste plate exportée directement depuis `uv.lock` (sans dépendances de dev ni hashes bloquants). | Collaborateur avec `venv` + `pip` |
 | `.python-version` | Indique la version Python recommandée (`3.12`) pour `uv`. | `uv` |
