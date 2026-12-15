@@ -23,7 +23,7 @@ Dès que la base est initialisée, vous arrivez sur l'accueil :
 Propose deux saisies simples :
 * **Choix `1` — Nouvelle mission :**
   * Exemple : Nom `Artemis 2`, Date `2026-04-01` *(format `AAAA-MM-JJ` ou Entrée)*, Pays `United States`, Type `Crewed Lunar Flyby`, ID corps `10` (`Moon`).
-  * **Preuve immédiate :** dès l'enregistrement validé, le programme affiche les **5 dernières missions en base** — votre mission apparaît **en toute première ligne** (ID `#280`) !
+  * **Preuve immédiate :** dès l'enregistrement validé, le programme affiche les **10 dernières missions en base** — votre mission apparaît **en toute première ligne** (ID `#280`) !
   * *(Astuce : l'État 1 n'affiche que les missions qui ont un instrument scientifique lié ; pour voir le compteur de `Moon` augmenter de `+1`, utilisez l'État 2 dans le bouton `4`.)*
 * **Choix `2` — Nouvel échantillon (relation `1:1`) :**
   * Exemple : filtrez par `Chang`, prenez l'ID de `Chang'e 5`, code tube `CHG-05-OCE`, roche `Basalte lunaire`, masse `1731`.
@@ -40,13 +40,13 @@ Propose deux saisies simples :
 * Supprime la mission puis lance `SELECT COUNT(*)` pour prouver **`Lignes restantes : 0`**.
 
 ### `4. Produire les 3 états SQL` *(tous profils)*
-Appuyez simplement sur **Entrée** (ou `4`) pour afficher les **3 états demandés par le cours** d'un coup, ou choisissez `1`, `2` ou `3` :
+Affiche directement d'un seul coup les **3 états demandés par le cours** :
 1. **État 1 (`INNER JOIN` sur 5 tables) :** missions suivies sans échec au lancement + astre cible + responsable + instruments embarqués.
 2. **État 2 (`LEFT JOIN` + `GROUP BY`) :** les **15 corps célestes** avec leur nombre de missions (prouve que `Uranus` et `Neptune` apparaissent même avec `0` mission).
 3. **État 3 (`GROUP BY + HAVING`) :** nombre d'échantillons, masse totale et masse moyenne par astre exploré (`HAVING COUNT >= 1`).
 
 ### `5. Plus court chemin (Dijkstra)` *(tous profils)*
-* **Où est Dijkstra dans le code ?** Dans le Bloc 6 de [`app.py`](../app.py#L534-L613) : la fonction **`dijkstra()`** est aux lignes [`534-571`](../app.py#L534-L571) et la fonction **`calculer_itineraire()`** aux lignes [`574-613`](../app.py#L574-L613).
+* **Où est Dijkstra dans le code ?** Dans le Bloc 5 de [`app.py`](../app.py#L392-L469) : la fonction **`dijkstra()`** (écrite sans `heapq`, juste avec des boucles simples) est aux lignes [`392-428`](../app.py#L392-L428) et **`lancer_dijkstra()`** aux lignes [`431-469`](../app.py#L431-L469).
 * **Test rapide recommandé :**
   * Départ `3` (`Earth`), Arrivée `5` (`Jupiter`), Critère **`1` (`Delta-v`)** ➔ trajet direct `Earth -> Jupiter` (**16 500 m/s**, 1 800 j).
   * Départ `3` (`Earth`), Arrivée `5` (`Jupiter`), Critère **`2` (`Durée`)** ➔ détour par Mars : `Earth -> Mars -> Jupiter` (**1 160 j**, 18 800 m/s).
