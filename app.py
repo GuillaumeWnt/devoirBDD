@@ -597,20 +597,24 @@ def voir_index(conn):
     #      - le temps réel mesuré ("Execution Time" en millisecondes).
     #    Note : sur une petite table de 279 lignes, PostgreSQL peut choisir "Seq Scan" car lire
     #    toute la table en 1 fois va déjà très vite ; l'index devient crucial sur de gros volumes.
-    cur.execute(
-        """
-        SET enable_seqscan = off;
-
+    # 2a) Plan normal (sur 279 lignes, PostgreSQL choisit souvent Seq Scan + Sort)
+    requete_explain = """
         EXPLAIN ANALYZE
         SELECT nom_mission, date_lancement
         FROM mission
         WHERE pays_operateur = 'United States'
         ORDER BY date_lancement DESC;
+    """
+    cur.execute(requete_explain)
+    afficher(cur, "EXPLAIN ANALYZE — Plan normal choisi par PostgreSQL")
 
-        SET enable_seqscan = on;  -- Toujours réactiver juste après !
-        """
-    )
-    afficher(cur, "EXPLAIN ANALYZE (plan d'exécution de la recherche par pays et date)")
+    # 2b) Plan en forçant l'index (uniquement pour la démo pédagogique) :
+    #     On sépare les 3 cur.execute() car si on les collait dans un seul cur.execute(),
+    #     cur.fetchall() lirait le résultat du dernier "SET" (qui ne renvoie aucune ligne).
+    cur.execute("SET enable_seqscan = off;")
+    cur.execute(requete_explain)
+    afficher(cur, "EXPLAIN ANALYZE — Avec Index Scan forcé (enable_seqscan = off)")
+    cur.execute("SET enable_seqscan = on;")  # Toujours réactiver juste après !
     cur.close()
 
 
