@@ -1,6 +1,6 @@
 # Projet BDD & Python : Exploration Spatiale & Planétologie (3NF — 8 tables)
 
-Modélisation relationnelle complète en **3e Forme Normale (3NF)** d'un système d'information d'exploration spatiale alimenté par **deux vraies bases de données CSV** (**15 corps célestes** et **279 missions spatiales réelles** de 1957 à 2025), avec gestion des profils par mots de passe hachés (`md5`), **graphe orienté et pondéré à double sens** (`trajectoire_orbitale`), **6 index secondaires** + benchmark `EXPLAIN ANALYZE`, démonstrations **ACID**, et **un seul script Python autonome et minimaliste** ([`app.py`](app.py)).
+Modélisation relationnelle complète en **3e Forme Normale (3NF)** d'un système d'information d'exploration spatiale alimenté par **deux vraies bases de données CSV** (**15 corps célestes** et **279 missions spatiales réelles** de 1957 à 2025), avec gestion des profils par mots de passe hachés (`md5`), **graphe orienté et pondéré à double sens** (`trajectoire_orbitale`), **2 index secondaires** + `EXPLAIN ANALYZE`, et **un seul script Python autonome et simple** ([`app.py`](app.py)).
 
 ---
 
@@ -13,9 +13,9 @@ Modélisation relationnelle complète en **3e Forme Normale (3NF)** d'un systèm
 | **Relations `1:N`, `M:N` et `1:1`** | `profil -> utilisateur`, `corps_celeste -> mission`, `utilisateur -> mission` (`1:N` / `0..1:N`) ; `mission_instrument` et `trajectoire_orbitale` (`M:N`) ; `mission <-> echantillon` (`1:1`). |
 | **Profils & mots de passe hachés (`md5`)** | Tables `profil` + `utilisateur`, mots de passe jamais stockés en clair (`md5(...)`), contrôle strict des droits (`observateur`, `scientifique`, `administrateur`). |
 | **Graphe orienté pondéré (double sens)** | Table `trajectoire_orbitale` (19 arêtes orientées dont 4 paires double sens asymétriques, poids `delta_v_ms` + `duree_jours`) et algorithme **Dijkstra** dans [`app.py`](app.py). |
-| **Transactions SQL & garanties ACID** | `BEGIN` / `COMMIT` dans `01_schema.sql` et `02_seed.sql`, `conn.transaction()` à l'initialisation, et **démo ACID interactive** (option `13` de `app.py` : `ROLLBACK` atomique, contrainte `CHECK`, Isolation prouvée sur 2 connexions, `COMMIT` durable). |
-| **Indexation & `EXPLAIN ANALYZE`** | **6 index secondaires** non redondants (FK, partiel, composite, graphe/M:N inversés) dans `01_schema.sql` + script d'audit et benchmark **1 000 000 de lignes** ([`sql/04_index_explain.sql`](sql/04_index_explain.sql)) + option `14` interactive dans [`app.py`](app.py). |
-| **Script Python unique & autonome** | [`app.py`](app.py) crée automatiquement la base PostgreSQL, initialise les 8 tables, les 6 index et les 279 missions depuis le SQL embarqué (sans lire de fichiers externes ni `.env`), et regroupe tout le CLI (Auth MD5, CRUD vérifié, 3 états, Dijkstra, ACID, Index/EXPLAIN, Reset). |
+| **Transactions SQL & garanties ACID** | `BEGIN` / `COMMIT` dans `01_schema.sql` et `02_seed.sql`, `conn.transaction()` à l'initialisation dans `app.py`, et gestion `commit()`/`rollback()` sur chaque écriture. |
+| **Indexation & `EXPLAIN ANALYZE`** | **2 index secondaires** ciblés sur `mission` (`idx_mission_id_corps`, `idx_mission_pays_date`) + option `7` dans [`app.py`](app.py) (`EXPLAIN ANALYZE` simple) et script d'audit complet [`sql/04_index_explain.sql`](sql/04_index_explain.sql). |
+| **Script Python unique & simple** | [`app.py`](app.py) crée automatiquement la base PostgreSQL, initialise les 8 tables, les 2 index et les 279 missions depuis le SQL embarqué, puis propose un menu simple en **7 options** (Saisir, Modifier, Supprimer, 3 états SQL, Dijkstra, Utilisateurs MD5, Index + `EXPLAIN ANALYZE`). |
 
 ---
 
@@ -27,7 +27,7 @@ Modélisation relationnelle complète en **3e Forme Normale (3NF)** d'un systèm
 | [`docs/architecture-et-modele.md`](docs/architecture-et-modele.md) | Architecture complète : intégration des 2 CSV sans sur-extension, justifications 3NF, **clauses `ON DELETE`**, mots-clés PostgreSQL, graphe pondéré, indexation et sécurité `md5()`. |
 | [`docs/transactions-et-acid.md`](docs/transactions-et-acid.md) | Guide complet **Transactions (`BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT`) & ACID** : théorie, niveaux d'isolation PostgreSQL, `conn.transaction()` en Python et scénarios de démo. |
 | [`docs/guide-app.md`](docs/guide-app.md) | **Prise en main & lecture du code de `app.py`** : lancement, graphe complet des menus, anatomie bloc/fonction et méthode de lecture. |
-| [`docs/guide-options-app.md`](docs/guide-options-app.md) | **Mode d'emploi bouton par bouton (`app.py`)** : rôle de chaque option (`1` à `16` + accueil), exemples de saisie, vérification des ajouts et zoom Dijkstra. |
+| [`docs/guide-options-app.md`](docs/guide-options-app.md) | **Mode d'emploi bouton par bouton (`app.py`)** : rôle de chaque option (`1` à `7` + accueil), exemples de saisie, vérification des ajouts et zoom Dijkstra. |
 | [`docs/guide-oral-et-demo.md`](docs/guide-oral-et-demo.md) | Feuille de route prête pour les deux soutenances (**modèle ERD** et **démonstration live sur `app.py`**). |
 | [`docs/role-script-python.md`](docs/role-script-python.md) | Explication pédagogique simple du rôle de `app.py` face aux fichiers SQL et décryptage des syntaxes Python/PostgreSQL. |
 | [`docs/environnement-python.md`](docs/environnement-python.md) | Fonctionnement hybride `uv` (moderne) + `venv`/`pip` (classique) via `requirements.txt`. |
@@ -58,12 +58,12 @@ erDiagram
 devoirBDD/
 ├── README.md                                    # Porte d'entrée, sommaire et démarrage rapide
 ├── DIAGRAMME.md                                 # ERD 8 tables, graphe orbital, dictionnaire et indexation
-├── app.py                                       # Application CLI unique & autonome (création/init BDD embarquée, auth MD5, CRUD, 3 états, Dijkstra, ACID, EXPLAIN)
+├── app.py                                       # Application CLI unique & simple (init BDD embarquée, accueil comptes, CRUD, 3 états, Dijkstra, 2 index + EXPLAIN)
 ├── data/
 │   ├── aidb-solar-system-planets.csv            # Dataset réel de référence : 9 planètes et propriétés physiques
 │   └── aidb-lunar-and-planetary-missions.csv    # Dataset réel de référence : 279 missions spatiales (1957-2025)
 ├── sql/
-│   ├── 01_schema.sql                            # Référence SQL : 8 tables 3NF, contraintes et 6 index secondaires
+│   ├── 01_schema.sql                            # Référence SQL : 8 tables 3NF, contraintes et 2 index secondaires
 │   ├── 02_seed.sql                              # Référence SQL : 15 corps célestes, 279 missions + tables métiers
 │   ├── 03_queries.sql                           # Référence SQL : 3 états multi-tables + graphe + MD5 + bilan par pays
 │   └── 04_index_explain.sql                     # Audit des index + benchmark EXPLAIN (table temporaire 1 M lignes)
@@ -120,7 +120,7 @@ DB_CONFIG = {
 
 ### 3. Lancement 100 % autonome (crée et remplit la base automatiquement)
 
-Au premier lancement, [`app.py`](app.py) crée automatiquement la base `exploration_spatiale` si elle n'existe pas, puis exécute le schéma (8 tables + 6 index) et le jeu d'essai complet (15 astres, 279 missions) directement depuis le SQL embarqué.
+Au premier lancement, [`app.py`](app.py) crée automatiquement la base `exploration_spatiale` si elle n'existe pas, puis exécute le schéma (8 tables + 2 index) et le jeu d'essai complet (15 astres, 279 missions) directement depuis le SQL embarqué.
 
 #### Option A — Méthode moderne avec `uv` (recommandée)
 

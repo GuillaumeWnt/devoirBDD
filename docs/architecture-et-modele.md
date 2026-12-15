@@ -195,18 +195,17 @@ CONSTRAINT chk_corps_differents CHECK (id_corps_depart <> id_corps_arrivee)
 
 ```mermaid
 flowchart LR
-    USER["Utilisateur CLI<br/>(identifiants + choix menu)"] --> APP["app.py (fichier unique)<br/>DB_CONFIG + SQL embarqué<br/>Auth MD5, CRUD, 3 états, Dijkstra, ACID, EXPLAIN"]
-    APP -->|"1. CREATE DATABASE auto<br/>2. SQL_SCHEMA + SQL_SEED<br/>3. Requêtes paramétrées (%s)"| PG[("PostgreSQL<br/>exploration_spatiale (8 tables + 6 index)")]
+    USER["Utilisateur CLI<br/>(identifiants + choix menu)"] --> APP["app.py (fichier unique)<br/>DB_CONFIG + SQL embarqué<br/>Accueil comptes, CRUD, 3 états, Dijkstra, 2 index"]
+    APP -->|"1. CREATE DATABASE auto<br/>2. SQL_SCHEMA + SQL_SEED<br/>3. Requêtes paramétrées (%s)"| PG[("PostgreSQL<br/>exploration_spatiale (8 tables + 2 index)")]
     SQL["sql/01..04_*.sql & data/*.csv<br/>(livrables de référence)"] -.->|"Exécution psql optionnelle"| PG
 ```
 
-* **Un seul script Python ([`app.py`](../app.py))** : toute la logique applicative ainsi que le schéma complet (`SQL_SCHEMA`, 8 tables + 6 index) et le jeu de données complet (`SQL_SEED`, 15 corps célestes et 279 missions issues des 2 CSV de `data/`) sont embarqués directement dans `app.py`.
+* **Un seul script Python ([`app.py`](../app.py))** : toute la logique applicative ainsi que le schéma complet (`SQL_SCHEMA`, 8 tables + 2 index) et le jeu de données complet (`SQL_SEED`, 15 corps célestes et 279 missions issues des 2 CSV de `data/`) sont embarqués directement dans `app.py`.
 * Au premier lancement, `app.py` crée automatiquement la base `exploration_spatiale` si elle n'existe pas encore, puis initialise schéma et données en une seule transaction ACID (`with conn.transaction():`). Les dossiers `sql/` et `data/` sont conservés comme fichiers de référence pour `psql` / pgAdmin.
 
 ---
 
 ## 7. Transactions SQL, ACID et Indexation PostgreSQL
 
-* **Scripts SQL atomiques :** [`sql/01_schema.sql`](../sql/01_schema.sql) (DDL transactionnel propre à PostgreSQL) et [`sql/02_seed.sql`](../sql/02_seed.sql) sont encadrés par `BEGIN; ... COMMIT;` ; dans [`app.py`](../app.py), l'initialisation utilise `with conn.transaction():`.
-* **Démonstration ACID en direct :** l'option **`13`** de [`app.py`](../app.py) illustre **Atomicité** (`ROLLBACK` sur échec), **Cohérence** (`CHECK (masse_grammes > 0)`), **Isolation** (2e connexion PostgreSQL simultanée voyant `0` ligne avant `COMMIT`) et **Durabilité** (`1` ligne visible après `COMMIT`). 👉 Voir [`docs/transactions-et-acid.md`](transactions-et-acid.md).
-* **Indexation & `EXPLAIN ANALYZE` :** [`sql/01_schema.sql`](../sql/01_schema.sql) (et `SQL_SCHEMA` dans `app.py`) crée **6 index secondaires** ciblés sur les clés étrangères, l'index partiel `WHERE id_responsable IS NOT NULL`, l'index composite `(pays_operateur, date_lancement DESC)` et les index inversés (graphe + `M:N`). [`sql/04_index_explain.sql`](../sql/04_index_explain.sql) et l'option **`14`** de [`app.py`](../app.py) mesurent l'accélération `Seq Scan` ➔ `Index Scan` via `EXPLAIN (ANALYZE, VERBOSE, BUFFERS)` sur une table temporaire `telemetrie_spatiale`.
+* **Scripts SQL atomiques :** [`sql/01_schema.sql`](../sql/01_schema.sql) (DDL transactionnel propre à PostgreSQL) et [`sql/02_seed.sql`](../sql/02_seed.sql) sont encadrés par `BEGIN; ... COMMIT;` ; dans [`app.py`](../app.py), l'initialisation utilise `with conn.transaction():` et chaque opération d'écriture utilise `commit()` / `rollback()`. 👉 Voir [`docs/transactions-et-acid.md`](transactions-et-acid.md).
+* **Indexation & `EXPLAIN ANALYZE` :** [`sql/01_schema.sql`](../sql/01_schema.sql) (et `SQL_SCHEMA` dans `app.py`) crée **2 index secondaires** sur `mission` (`idx_mission_id_corps` pour les jointures FK des 3 états, et `idx_mission_pays_date` pour les recherches par pays/date). L'option **`7`** de [`app.py`](../app.py) liste ces 2 index et exécute un `EXPLAIN ANALYZE` simple ; [`sql/04_index_explain.sql`](../sql/04_index_explain.sql) fournit l'audit complet et le benchmark volumétrique en pur SQL.

@@ -289,19 +289,16 @@ flowchart LR
 
 ## ⚡ 6. Stratégie d'indexation PostgreSQL
 
-### 6.1 Index secondaires explicites sur les 8 tables 3NF ([`sql/01_schema.sql`](sql/01_schema.sql))
+### 6.1 Les 2 index secondaires explicites ([`sql/01_schema.sql`](sql/01_schema.sql))
 
-> 💡 **Règle PostgreSQL :** toutes les contraintes `PRIMARY KEY` et `UNIQUE` (par ex. `mission.nom_mission`, `echantillon.id_mission`, `trajectoire_orbitale (id_corps_depart, id_corps_arrivee)`) possèdent déjà un **index B-Tree implicite** créé automatiquement. En revanche, PostgreSQL n'indexe **pas** les clés étrangères (`FOREIGN KEY`) par défaut : les 6 index explicites ci-dessous complètent le schéma sans aucun doublon.
+> 💡 **Règle PostgreSQL :** toutes les contraintes `PRIMARY KEY` et `UNIQUE` (par ex. `mission.nom_mission`, `echantillon.id_mission`, `trajectoire_orbitale (id_corps_depart, id_corps_arrivee)`) possèdent déjà un **index B-Tree implicite** créé automatiquement. En revanche, PostgreSQL n'indexe **pas** les clés étrangères par défaut : les **2 index explicites** ci-dessous ciblent la table centrale `mission` sans aucun doublon.
 
-| Index (`public`) | Table & Colonnes | Type / Stratégie | Rôle principal |
+| Index (`public`) | Table & Colonnes | Type | Rôle principal |
 | :--- | :--- | :--- | :--- |
-| `idx_utilisateur_id_profil` | `utilisateur (id_profil)` | B-Tree (FK) | Jointure auth `utilisateur <-> profil` et contrôle `ON DELETE RESTRICT`. |
-| `idx_mission_id_corps` | `mission (id_corps)` | B-Tree (FK) | Jointures des 3 états SQL (`corps_celeste <-> mission`) et `ON DELETE RESTRICT`. |
-| `idx_mission_id_responsable` | `mission (id_responsable) WHERE id_responsable IS NOT NULL` | **Index partiel** | N'indexe que les missions ayant un responsable assigné (~3 % des 279 missions). |
-| `idx_mission_pays_date` | `mission (pays_operateur, date_lancement DESC)` | **Index composite** | Filtres/bilans par pays ou agence et tri chronologique inversé. |
-| `idx_trajectoire_arrivee_depart` | `trajectoire_orbitale (id_corps_arrivee, id_corps_depart)` | **Graphe inversé** | Complète `UNIQUE (depart, arrivee)` pour les arêtes **entrantes** et la détection du double sens. |
-| `idx_mission_instrument_instrument` | `mission_instrument (id_instrument)` | **M:N inversé** | Complète `PK (id_mission, id_instrument)` pour la recherche par instrument et `ON DELETE RESTRICT`. |
+| `idx_mission_id_corps` | `mission (id_corps)` | B-Tree (FK) | Accélère les jointures des 3 états SQL (`corps_celeste <-> mission`) et le contrôle `ON DELETE RESTRICT`. |
+| `idx_mission_pays_date` | `mission (pays_operateur, date_lancement DESC)` | **Index composite** | Accélère les filtres/recherches par pays ou agence triés du plus récent au plus ancien. |
 
-### 6.2 Audit `EXPLAIN` & benchmark volumétrique ([`sql/04_index_explain.sql`](sql/04_index_explain.sql))
+### 6.2 Inspection `EXPLAIN ANALYZE` ([`app.py`](app.py) & [`sql/04_index_explain.sql`](sql/04_index_explain.sql))
 
-Pour comparer concrètement `Seq Scan` et `Index Scan` sur **1 000 000 de lignes** sans ajouter de schéma supplémentaire ni altérer les 8 tables permanentes de `public`, [`sql/04_index_explain.sql`](sql/04_index_explain.sql) (et l'option `14` de [`app.py`](app.py)) crée une **table temporaire de session** (`CREATE TEMP TABLE telemetrie_spatiale`), peuplée via `generate_series(...)` et automatiquement libérée à la fermeture de la session.
+* **Dans [`app.py`](app.py) (option `7`) :** affiche les 2 index explicites via `pg_indexes` et lance un `EXPLAIN ANALYZE` simple sur `mission`.
+* **Pour aller plus loin en pur SQL ([`sql/04_index_explain.sql`](sql/04_index_explain.sql)) :** script d'audit complet + benchmark volumétrique `Seq Scan` vs `Index Scan` sur une table temporaire (`CREATE TEMP TABLE telemetrie_spatiale`) sans modifier les 8 tables de `public`.

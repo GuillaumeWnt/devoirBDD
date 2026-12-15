@@ -161,48 +161,19 @@ CREATE TABLE echantillon (
 );
 
 -- --------------------------------------------------------------------
--- 9. INDEX SECONDAIRES PERTINENTS (HORS INDEX IMPLICITES PK / UNIQUE)
+-- 9. INDEX SECONDAIRES (2 INDEX PERTINENTS HORS PK / UNIQUE)
 -- Rappel PostgreSQL :
---   - Chaque PRIMARY KEY et chaque contrainte UNIQUE crée déjà
---     automatiquement un index B-Tree (inutile et contre-productif de
---     les dupliquer, par ex. sur echantillon.id_mission déjà UNIQUE).
---   - En revanche, PostgreSQL N'INDEXE PAS automatiquement les clés
---     étrangères (FOREIGN KEY) : on indexe ici les FK et axes de filtre
---     utilisés par les jointures, les tris et les contrôles ON DELETE.
---   - Pour expérimenter l'impact chiffré d'un index et lire des plans
---     EXPLAIN (ANALYZE, VERBOSE, BUFFERS), voir 04_index_explain.sql.
+--   - PRIMARY KEY et UNIQUE créent déjà un index B-Tree automatique.
+--   - En revanche, les clés étrangères ne sont PAS indexées par défaut.
+--   - On crée ici 2 index simples et utiles sur la table principale mission.
 -- --------------------------------------------------------------------
 
--- Clé étrangère utilisateur -> profil (jointures auth + ON DELETE RESTRICT)
-CREATE INDEX idx_utilisateur_id_profil
-    ON utilisateur (id_profil);
-
--- Clé étrangère mission -> corps_celeste (États 1, 2, 3 + ON DELETE RESTRICT)
+-- Index 1 : clé étrangère mission -> corps_celeste (accélère les jointures des 3 états)
 CREATE INDEX idx_mission_id_corps
     ON mission (id_corps);
 
--- Index PARTIEL sur mission.id_responsable :
--- La majorité des missions historiques n'ont pas de responsable assigné (NULL).
--- N'indexer que les lignes non nulles garde l'index minuscule et rapide.
-CREATE INDEX idx_mission_id_responsable
-    ON mission (id_responsable)
-    WHERE id_responsable IS NOT NULL;
-
--- Index COMPOSITE (pays_operateur, date_lancement DESC) :
--- Accélère les recherches/bilans par pays ou agence triés du plus récent au plus ancien.
+-- Index 2 : index composite pour filtrer par pays/agence et trier par date récente
 CREATE INDEX idx_mission_pays_date
     ON mission (pays_operateur, date_lancement DESC);
-
--- Index GRAPHE INVERSÉ sur trajectoire_orbitale :
--- La contrainte UNIQUE (id_corps_depart, id_corps_arrivee) accélère déjà les
--- départs (préfixe gauche), mais pas les recherches d'arêtes ENTRANTES par arrivée.
-CREATE INDEX idx_trajectoire_arrivee_depart
-    ON trajectoire_orbitale (id_corps_arrivee, id_corps_depart);
-
--- Index M:N INVERSÉ sur mission_instrument :
--- La PK composite (id_mission, id_instrument) couvre les recherches par mission ;
--- cet index couvre les recherches par instrument et le contrôle ON DELETE RESTRICT.
-CREATE INDEX idx_mission_instrument_instrument
-    ON mission_instrument (id_instrument);
 
 COMMIT;

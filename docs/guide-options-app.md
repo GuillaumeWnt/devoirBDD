@@ -1,118 +1,68 @@
-# Mode d'Emploi des Boutons de `app.py` (Exemples Pas-à-Pas)
+# Mode d'Emploi des Boutons de `app.py` (Version Simplifiée)
 
-> **À qui sert ce guide ?** Si vous ouvrez [`app.py`](../app.py) et que vous vous demandez *« À quoi sert tel numéro ? Qu'est-ce que je dois taper ? Où voir ce que je viens d'ajouter ? Où est Dijkstra ? »*, ce guide répond concrètement pour **chaque bouton**.
-
----
-
-## 0. Pourquoi je ne voyais pas ma nouvelle mission après le bouton `1` ?
-
-Trois pièges classiques expliquaient cette impression :
-1. **L'État 1 (bouton `6`) n'affiche PAS toutes les missions :** il utilise un `INNER JOIN` sur `mission_instrument`, donc seules les missions qui ont **au moins un instrument scientifique rattaché** y apparaissent. Une mission tout juste créée via le bouton `1` n'a pas encore d'instrument, donc elle n'apparaît pas dans l'État 1 (c'est normal en SQL !).
-2. **Format de date SQL :** la date attendue est `AAAA-MM-JJ` (ex. `2026-12-07`), ou vide (`Entrée`). Si vous tapez `07/12/2026`, PostgreSQL rejette l'insertion (`[ERREUR SQL] Insertion annulée`).
-3. **Maintenant c'est immédiat :**
-   * Dès que le bouton **`1`** réussit, `app.py` affiche automatiquement un **tableau `PREUVE D'ENREGISTREMENT`** avec votre nouvelle ligne.
-   * Le nouveau bouton **`16. Voir/chercher missions`** affiche par défaut les **15 dernières missions ajoutées** (la vôtre apparaît donc **en toute première ligne** !), et permet de chercher n'importe quelle mission par mot-clé.
+> Ce guide explique **simplement** à quoi sert chaque bouton de [`app.py`](../app.py), avec un exemple concret à taper et l'endroit où vérifier le résultat.
 
 ---
 
-## 1. Écran d'Accueil (au démarrage, avant le menu principal)
+## 1. Écran d'Accueil (au démarrage)
 
-Dès que la base est prête, `app.py` ouvre un écran d'accueil qui permet de gérer les comptes **avant même d'entrer dans l'application** :
+Dès que la base est initialisée, vous arrivez sur l'accueil :
 
-| Bouton | Nom | Ce que ça fait concrètement |
+| Bouton | Action | Comment ça marche |
 | :---: | :--- | :--- |
-| **`1`** | **Se connecter** | Ouvre la session avec `username` + mot de passe vérifié par `md5(...)`. Comptes prêts : `tlenfant`/`password` (admin), `admin`/`admin123` (admin), `s.curie`/`science123` (scientifique), `invite`/`invite123` (observateur). |
-| **`2`** | **Créer un nouveau compte** | Affiche les 3 profils (`1=administrateur`, `2=scientifique`, `3=observateur`), puis crée un utilisateur avec son mot de passe **haché en MD5** en base. |
-| **`3`** | **Supprimer un compte** | Propose 2 modes :<br/>• **Mode `1` :** donner le **mot de passe du compte à supprimer** (n'importe qui peut supprimer son propre compte).<br/>• **Mode `2` :** s'identifier en **administrateur** pour supprimer un autre compte **sans connaître le mot de passe du compte supprimé**. |
-| **`4`** | **Voir les comptes existants** | Affiche tous les comptes (`id`, `username`, `nom_complet`, `profil`) et un aperçu de leur hash MD5 (prouve qu'aucun mot de passe n'est stocké en clair). |
-| **`0`** | **Quitter** | Ferme proprement le programme. |
+| **`1`** | **Se connecter** | Comptes prêts : `tlenfant` / `password` (`administrateur`), `s.curie` / `science123` (`scientifique`), `invite` / `invite123` (`observateur`). |
+| **`2`** | **Créer un utilisateur** | Affiche les 3 profils (`1=admin`, `2=scientifique`, `3=observateur`), demande identifiant, nom, mot de passe (haché en `md5`) et ID du profil. |
+| **`3`** | **Supprimer un utilisateur** | • **Mode `1` :** demande le **mot de passe du compte à supprimer**.<br/>• **Mode `2` :** demande identifiant + mot de passe d'un **administrateur** pour supprimer un autre compte **sans connaître son mot de passe**. |
+| **`0`** | **Quitter** | Ferme le programme. |
 
 ---
 
-## 2. Les 16 boutons du Menu Principal expliqués un par un
+## 2. Les 7 boutons du Menu Principal
 
-### Bloc A — Consulter et modifier les données (CRUD)
+### `1. Saisir des données` *(droits : `scientifique` ou `administrateur`)*
+Propose deux saisies simples :
+* **Choix `1` — Nouvelle mission :**
+  * Exemple : Nom `Artemis 2`, Date `2026-04-01` *(format `AAAA-MM-JJ` ou Entrée)*, Pays `United States`, Type `Crewed Lunar Flyby`, ID corps `10` (`Moon`).
+  * **Preuve immédiate :** dès l'enregistrement validé, le programme affiche les **5 dernières missions en base** — votre mission apparaît **en toute première ligne** (ID `#280`) !
+  * *(Astuce : l'État 1 n'affiche que les missions qui ont un instrument scientifique lié ; pour voir le compteur de `Moon` augmenter de `+1`, utilisez l'État 2 dans le bouton `4`.)*
+* **Choix `2` — Nouvel échantillon (relation `1:1`) :**
+  * Exemple : filtrez par `Chang`, prenez l'ID de `Chang'e 5`, code tube `CHG-05-OCE`, roche `Basalte lunaire`, masse `1731`.
+  * **Où le voir :** bouton **`4`** ➔ État 3 (`Moon` passe de `1` à `2` échantillons).
 
-#### `16. Voir / chercher missions` *(Lecture — tous profils)*
-* **À quoi ça sert :** explorer les 279 missions historiques **et** retrouver immédiatement les missions que vous venez d'ajouter.
-* **Utilisation :**
-  * Appuyez sur **Entrée** (vide) ➔ affiche les **15 dernières missions enregistrées** (les vôtres apparaissent tout en haut avec ID `#280`, `#281`...).
-  * Tapez un mot-clé (ex. `Apollo`, `Mars`, `Chang`, `France`) ➔ affiche jusqu'à 20 missions correspondantes.
+### `2. Modifier des données` *(droits : `scientifique` ou `administrateur`)*
+* Affiche les **10 dernières missions** (ou recherche par mot-clé).
+* Saisissez l'ID d'une mission (ex. `#280`) puis son nouveau type (ex. `Crewed Lunar Orbit`).
+* Affiche immédiatement **`[UPDATE OK] Avant`** et **`[UPDATE OK] Après`** (grâce à `RETURNING`).
 
-#### `1. Insérer mission` *(Écriture : `scientifique` ou `administrateur`)*
-* **À quoi ça sert :** ajouter une nouvelle mission spatiale dans la table `mission` (démontre l'`INSERT` et la relation `0..1:N` vers `corps_celeste`).
-* **Exemple de saisie :**
-  * Nom mission : `Artemis 2`
-  * Date lancement : `2026-04-01` *(ou vide)*
-  * Pays / agence : `United States`
-  * Type mission : `Crewed Lunar Flyby`
-  * Lanceur : `SLS` *(ou vide)*
-  * Masse kg : `26000` *(ou vide)*
-  * ID corps cible : `10` *(Moon, indiqué dans la liste affichée juste au-dessus)*
-* **Où voir le résultat :** affiché **immédiatement** dans le tableau de preuve, dans le bouton **`16`** (1re ligne), et le compteur de `Moon` augmente de `+1` dans le bouton **`7`** (`État 2`).
+### `3. Supprimer des données` *(droits : `administrateur` uniquement)*
+* Si vous êtes connecté en `s.curie` ou `invite` ➔ `[ACCÈS REFUSÉ]`.
+* Connecté en `tlenfant` (admin) : choisissez l'ID de votre mission test (ex. `#280`).
+* Supprime la mission puis lance `SELECT COUNT(*)` pour prouver **`Lignes restantes : 0`**.
 
-#### `2. Échantillon 1:1` *(Écriture : `scientifique` ou `administrateur`)*
-* **À quoi ça sert :** associer un échantillon géologique unique à une mission (démontre la **relation `1:1`** grâce à `UNIQUE (id_mission)` et l'**UPSERT** `ON CONFLICT DO UPDATE`).
-* **Exemple de saisie :**
-  * Filtre : `Chang` ➔ repérez l'ID de `Chang'e 5`
-  * Code tube : `CHG-05-OCE`
-  * Type de roche : `Basalte lunaire`
-  * Masse (g) : `1731`
-  * ID mission : *(l'ID affiché pour `Chang'e 5`)*
-* **Où voir le résultat :** bouton **`8`** (`État 3` : le nombre d'échantillons sur `Moon` passe de `1` à `2` !). Si vous relancez `2` sur la même mission, PostgreSQL met à jour l'échantillon existant au lieu de créer un doublon.
+### `4. Produire les 3 états SQL` *(tous profils)*
+Appuyez simplement sur **Entrée** (ou `4`) pour afficher les **3 états demandés par le cours** d'un coup, ou choisissez `1`, `2` ou `3` :
+1. **État 1 (`INNER JOIN` sur 5 tables) :** missions suivies sans échec au lancement + astre cible + responsable + instruments embarqués.
+2. **État 2 (`LEFT JOIN` + `GROUP BY`) :** les **15 corps célestes** avec leur nombre de missions (prouve que `Uranus` et `Neptune` apparaissent même avec `0` mission).
+3. **État 3 (`GROUP BY + HAVING`) :** nombre d'échantillons, masse totale et masse moyenne par astre exploré (`HAVING COUNT >= 1`).
 
-#### `3. Trajectoire graphe` *(Écriture : `scientifique` ou `administrateur`)*
-* **À quoi ça sert :** ajouter une nouvelle flèche orientée pondérée (`delta_v_ms`, `duree_jours`) entre deux corps célestes dans `trajectoire_orbitale`.
-* **Exemple de saisie :** départ `4` (`Mars`), arrivée `12` (`Asteroid`), Delta-v `4100`, Durée `320`, Type `Transfert ceinture principale`.
-* **Où voir le résultat :** bouton **`9`** (`Réseau orbital`) et exploitable aussitôt dans **`10`** (`Dijkstra`).
+### `5. Plus court chemin (Dijkstra)` *(tous profils)*
+* **Où est Dijkstra dans le code ?** Dans le Bloc 6 de [`app.py`](../app.py#L534-L613) : la fonction **`dijkstra()`** est aux lignes [`534-571`](../app.py#L534-L571) et la fonction **`calculer_itineraire()`** aux lignes [`574-613`](../app.py#L574-L613).
+* **Test rapide recommandé :**
+  * Départ `3` (`Earth`), Arrivée `5` (`Jupiter`), Critère **`1` (`Delta-v`)** ➔ trajet direct `Earth -> Jupiter` (**16 500 m/s**, 1 800 j).
+  * Départ `3` (`Earth`), Arrivée `5` (`Jupiter`), Critère **`2` (`Durée`)** ➔ détour par Mars : `Earth -> Mars -> Jupiter` (**1 160 j**, 18 800 m/s).
+  * Départ `3` (`Earth`), Arrivée `8` (`Neptune`) ➔ Grand Tour en 4 étapes : `Earth -> Jupiter -> Saturn -> Uranus -> Neptune`.
 
-#### `4. Modifier (Avant/Après)` *(Écriture : `scientifique` ou `administrateur`)*
-* **À quoi ça sert :** modifier une mission (`1`) ou un échantillon (`2`) en affichant clairement les valeurs **Avant** et **Après** (`UPDATE ... RETURNING`), comme demandé pour la démonstration CRUD.
-* **Exemple :** choix `1`, taper `Artemis` pour trouver votre mission, saisir son ID, changer le type en `Crewed Lunar Orbit`.
+### `6. Gérer les utilisateurs` *(tous profils)*
+* Affiche la liste des utilisateurs et un extrait de leur **hash MD5** (prouve que les mots de passe ne sont jamais en clair).
+* Propose **`1 = Créer`** ou **`2 = Supprimer`** :
+  * Si vous êtes connecté en **`administrateur`**, vous supprimez un autre compte **sans avoir à saisir son mot de passe**.
+  * Sinon, le mot de passe du compte à supprimer (ou un compte administrateur) est demandé.
 
-#### `5. Supprimer (vérif.)` *(Suppression : `administrateur` uniquement)*
-* **À quoi ça sert :** supprimer un échantillon (`1`), une mission (`2`) ou une trajectoire (`3`), puis exécuter automatiquement `SELECT COUNT(*)` pour prouver **`Lignes restantes : 0`**.
-* **À tester pour les droits :** connecté en `s.curie` (`scientifique`), ce bouton répond `[ACCÈS REFUSÉ]`. Connecté en `tlenfant` (`administrateur`), il supprime et prouve la disparition.
+### `7. Voir les 2 index et `EXPLAIN ANALYZE`` *(tous profils)*
+* Affiche les **2 index secondaires** créés sur la table `mission` :
+  1. `idx_mission_id_corps` sur `mission (id_corps)` — clé étrangère utilisée par les jointures des 3 états.
+  2. `idx_mission_pays_date` sur `mission (pays_operateur, date_lancement DESC)` — index composite pour filtrer par pays/agence et trier par date récente.
+* Exécute ensuite un `EXPLAIN ANALYZE` simple sur `SELECT nom_mission, date_lancement FROM mission WHERE pays_operateur = 'United States' ORDER BY date_lancement DESC;` pour montrer le plan d'exécution et le temps réel (`Execution Time`).
 
----
-
-### Bloc B — Les 3 États SQL officiels (Lecture seule — tous profils)
-
-Ces 3 boutons correspondent aux **3 requêtes multi-tables demandées par le cours** :
-
-| Bouton | Requête SQL | Question métier à laquelle il répond | Ce qu'il faut montrer |
-| :---: | :--- | :--- | :--- |
-| **`6`** | **État 1 (`INNER JOIN` 5 tables)** | Quels instruments scientifiques équipent les missions suivies (sans échec au lancement), vers quel astre et sous quel responsable ? | 9 lignes propres sur 6 missions célèbres (`Mars 2020`, `Rosetta`, `JUICE`, `Cassini`, `Voyager 1`, `Mars Science Laboratory`). |
-| **`7`** | **État 2 (`LEFT JOIN` + `GROUP BY`)** | Combien de missions ciblent chacun des **15 corps célestes** du catalogue ? | Grâce au `LEFT JOIN`, **`Uranus` (0)** et **`Neptune` (0)** apparaissent quand même tout en bas du tableau (un `INNER JOIN` les aurait cachées). |
-| **`8`** | **État 3 (`GROUP BY` + `HAVING`)** | Quel est le bilan des masses d'échantillons collectés par astre exploré ? | `HAVING COUNT >= 1` ne garde que les astres ayant au moins 1 échantillon (`Moon`, `Asteroid`, `Mars`, `Comet`) avec total et moyenne en grammes. |
-
----
-
-### Bloc C — Le Graphe Orbital & l'Algorithme de Dijkstra (Lecture — tous profils)
-
-#### `9. Réseau orbital`
-* **À quoi ça sert :** affiche toutes les arêtes orientées pondérées de `trajectoire_orbitale` (19 liaisons au départ) et indique automatiquement **`Double sens`** (ex. `Earth -> Moon` 13 200 m/s et `Moon -> Earth` 2 800 m/s) ou **`Sens unique`**.
-
-#### `10. Itinéraire Dijkstra` — **Où est Dijkstra dans le code ?**
-* **Dans le code [`app.py`](../app.py#L662-L746) :**
-  * La fonction **`dijkstra(adjacence, depart, arrivee, critere)`** se trouve aux lignes **[`662-705`](../app.py#L662-L705)** (tas de priorité `heapq`, relaxation des arêtes, reconstruction du chemin optimal).
-  * La fonction **`itineraire_dijkstra(conn)`** aux lignes **[`708-746`](../app.py#L708-L746)** lit les sommets et arêtes depuis PostgreSQL, vous demande départ/arrivée/critère, puis appelle `dijkstra(...)`.
-* **2 exemples bluffants à tester tout de suite avec le bouton `10` :**
-  1. **Comparer carburant vs temps (`Earth` ➔ `Jupiter`) :**
-     * Départ `3` (`Earth`), Arrivée `5` (`Jupiter`), Critère **`1` (`Delta-v`)** ➔ trajet direct `Earth -> Jupiter` (**16 500 m/s**, 1 800 j).
-     * Départ `3` (`Earth`), Arrivée `5` (`Jupiter`), Critère **`2` (`Durée`)** ➔ passe par Mars : `Earth -> Mars -> Jupiter` (**1 160 j** soit 640 jours plus rapide, pour 18 800 m/s) !
-  2. **Le « Grand Tour » (`Earth` ➔ `Neptune`) :**
-     * Départ `3` (`Earth`), Arrivée `8` (`Neptune`), Critère `1` ➔ calcule automatiquement le chemin en 4 sauts : `Earth -> Jupiter -> Saturn -> Uranus -> Neptune`.
-
----
-
-### Bloc D — Comptes, Transactions ACID, Index & Reset
-
-| Bouton | Nom | Ce que ça fait et pourquoi c'est utile |
-| :---: | :--- | :--- |
-| **`11`** | **Gérer comptes (MD5)** | Liste les comptes et leurs empreintes MD5, puis propose `1=Créer` ou `2=Supprimer` (si vous êtes connecté en **`administrateur`**, vous supprimez n'importe quel autre compte **sans demander son mot de passe** ; sinon le mot de passe du compte ou d'un admin est exigé). |
-| **`12`** | **Retour accueil / Changer** | Ramène à l'écran d'accueil pour changer d'utilisateur (ex. passer d'`invite` à `tlenfant`) ou créer/supprimer un compte. |
-| **`13`** | **Démo Transactions ACID** *(écriture)* | • **Choix `1` (`ROLLBACK` auto, 0 saisie) :** insère une mission test, ouvre une **2e connexion PostgreSQL** pour prouver qu'elle voit `0` ligne avant `COMMIT` (**Isolation**), tente un échantillon `-5 g` rejeté par `CHECK` (**Cohérence**), annule tout automatiquement (**Atomicité**) et prouve `0` ligne restante.<br/>• **Choix `2` (`COMMIT` multi-tables) :** insère ensemble 1 mission + 1 instrument + 1 échantillon dans une seule transaction et prouve que la 2e connexion passe de `0` à `1` après `COMMIT` (**Durabilité**). |
-| **`14`** | **Index & `EXPLAIN ANALYZE`** | • **Choix `1` (tous profils) :** affiche tous les index de la base (`PK`, `UNIQUE`, et les **6 index explicites** ajoutés).<br/>• **Choix `2` (écriture) :** crée une table temporaire (`200 000` lignes par défaut, `1 000 000` possible), lance `EXPLAIN (ANALYZE, VERBOSE, BUFFERS)` **Avant** (`Seq Scan`) puis **Après** `CREATE INDEX` (`Index Scan`), affiche le gain (`x100`+) et détruit la table temporaire. |
-| **`15`** | **Réinitialiser la base** *(admin)* | Efface et recrée proprement les 8 tables, 6 index et 279 missions depuis le SQL embarqué dans `app.py` (idéal pour repartir au propre après des tests). |
-| **`0`** | **Quitter** | Ferme la connexion PostgreSQL et quitte `app.py`. |
+### `0. Quitter`
+* Ferme la connexion PostgreSQL et quitte proprement le script.

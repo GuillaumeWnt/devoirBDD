@@ -1,78 +1,67 @@
-"""Application CLI autonome — Exploration Spatiale & Planétologie (PostgreSQL 3NF).
+"""Projet BDD PostgreSQL — Exploration Spatiale & Planétologie (3NF — 8 tables).
 
-Un seul fichier Python minimaliste qui :
-  1. Crée la base PostgreSQL si absente et initialise les 8 tables, 6 index et 279 missions
-     directement depuis le SQL embarqué ci-dessous (aucun fichier externe requis).
-  2. Propose : Auth MD5 & profils, CRUD vérifié, 3 états SQL, Graphe/Dijkstra,
-     démo Transactions/ACID et audit/benchmark Index + EXPLAIN ANALYZE.
+Script Python autonome :
+  - Crée la base PostgreSQL si elle n'existe pas et charge le schéma (8 tables + 2 index)
+    et les données (15 corps célestes, 279 missions) directement depuis le SQL embarqué.
+  - Propose au démarrage : connexion, création ou suppression d'un utilisateur (hash MD5).
+  - Propose dans le menu : saisir, modifier, supprimer, 3 états SQL, Dijkstra,
+    gestion des utilisateurs et inspection des 2 index avec EXPLAIN ANALYZE.
 
 Lancement :
-  uv run python app.py        # Méthode moderne (uv)
-  python app.py               # Méthode classique (venv + pip install -r requirements.txt)
+  uv run python app.py
+  # ou avec venv + pip : python app.py
 """
 
 import getpass
 import heapq
-import re
 import sys
-from typing import Any
 
 import psycopg
 from psycopg import sql
 
 # ====================================================================
-# 1. CONFIGURATION POSTGRESQL (à adapter selon votre poste local)
+# 1. CONFIGURATION POSTGRESQL ET INITIALISATION DE LA BASE
 # ====================================================================
 
-DB_CONFIG: dict[str, Any] = {
+DB_CONFIG = {
     "host": "localhost",
     "port": 5432,
     "dbname": "exploration_spatiale",
     "user": "postgres",
-    "password": "EcranVoiture",  # Mot de passe pédagogique local (à sécuriser en production)
+    "password": "postgres",  # Mot de passe pédagogique local (à adapter selon votre PC)
 }
 
-Conn = psycopg.Connection[tuple[Any, ...]]
 
-
-def configurer_utf8() -> None:
-    """Force l'encodage UTF-8 sur la console Windows."""
-    for flux in (sys.stdout, sys.stderr):
-        if hasattr(flux, "reconfigure"):
-            flux.reconfigure(encoding="utf-8", errors="replace")
-
-
-def connecter(dbname: str | None = None, autocommit: bool = False) -> Conn:
+def connecter(dbname=None, autocommit=False):
     """Ouvre une connexion PostgreSQL à partir de DB_CONFIG."""
     return psycopg.connect(
-        host=str(DB_CONFIG["host"]),
-        port=int(DB_CONFIG["port"]),
-        dbname=dbname or str(DB_CONFIG["dbname"]),
-        user=str(DB_CONFIG["user"]),
-        password=str(DB_CONFIG["password"]),
+        host=DB_CONFIG["host"],
+        port=DB_CONFIG["port"],
+        dbname=dbname or DB_CONFIG["dbname"],
+        user=DB_CONFIG["user"],
+        password=DB_CONFIG["password"],
         autocommit=autocommit,
     )
 
 
-def assurer_base_existe() -> None:
-    """Crée la base de données PostgreSQL si elle n'existe pas encore."""
-    nom_base = str(DB_CONFIG["dbname"])
+def creer_base_si_absente():
+    """Crée automatiquement la base exploration_spatiale si elle n'existe pas encore."""
+    nom_base = DB_CONFIG["dbname"]
     with connecter(dbname="postgres", autocommit=True) as conn, conn.cursor() as cur:
         cur.execute("SELECT 1 FROM pg_database WHERE datname = %s;", (nom_base,))
         if cur.fetchone() is None:
             cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(nom_base)))
-            print(f"[INIT] Base PostgreSQL '{nom_base}' créée.")
+            print(f"[INIT] Base '{nom_base}' créée.")
 
 
-def initialiser_bdd(conn: Conn, forcer: bool = False) -> None:
-    """Crée les 8 tables, les 6 index et insère les données embarquées (transaction ACID)."""
+def initialiser_bdd(conn):
+    """Crée les 8 tables, les 2 index et insère les données embarquées si besoin."""
     with conn.cursor() as cur:
         cur.execute("SELECT to_regclass('public.profil');")
-        row = cur.fetchone()
-        deja_prete = row is not None and row[0] is not None
+        deja_prete = cur.fetchone()[0] is not None
 
-    if deja_prete and not forcer:
-        rep = input("Base déjà initialisée. Réinitialiser schéma + données ? (o/N) : ").strip().lower()
+    if deja_prete:
+        rep = input("Base déjà prête. Réinitialiser toutes les tables ? (o/N) : ").strip().lower()
         if rep != "o":
             return
 
@@ -80,86 +69,63 @@ def initialiser_bdd(conn: Conn, forcer: bool = False) -> None:
     with conn.transaction(), conn.cursor() as cur:
         cur.execute(SQL_SCHEMA)
         cur.execute(SQL_SEED)
-    print("[INIT] Schéma (8 tables + 6 index) et données (15 astres, 279 missions) initialisés.")
+    print("[INIT] Base initialisée (8 tables, 2 index, 15 astres, 279 missions).")
 
 
 # ====================================================================
-# 2. OUTILS CLI MINIMALISTES
+# 2. FONCTIONS D'AFFICHAGE ET DE CONTRÔLE DES DROITS
 # ====================================================================
 
 
-def saisir_texte(invite: str, optionnel: bool = False) -> str | None:
-    while True:
-        val = input(invite).strip()
-        if val:
-            return val
-        if optionnel:
-            return None
-        print("[!] Valeur obligatoire.")
-
-
-def saisir_nombre(invite: str, flottant: bool = False, optionnel: bool = False) -> Any:
-    while True:
-        brut = input(invite).strip().replace(",", ".")
-        if not brut and optionnel:
-            return None
-        try:
-            val = float(brut) if flottant else int(brut)
-            if flottant and val <= 0:
-                print("[!] La valeur doit être > 0.")
-                continue
-            return val
-        except ValueError:
-            print("[!] Nombre invalide.")
-
-
-def afficher_resultat(conn: Conn, titre: str, query: str, params: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
-    """Exécute un SELECT et affiche un tableau lisible en console."""
+def afficher_tableau(conn, titre, requete, params=()):
+    """Exécute un SELECT et affiche le résultat sous forme de tableau lisible."""
     with conn.cursor() as cur:
-        cur.execute(query, params)
-        rows = cur.fetchall()
-        entetes = [col.name for col in (cur.description or [])]
+        cur.execute(requete, params)
+        lignes = cur.fetchall()
+        colonnes = [col.name for col in cur.description]
 
     print(f"\n=== {titre} ===")
-    if not rows:
+    if not lignes:
         print("  (Aucun résultat)")
-        return []
+        return
 
-    textes = [[("NULL" if v is None else str(v)) for v in row] for row in rows]
-    largeurs = [max(len(h), *(len(r[i]) for r in textes)) for i, h in enumerate(entetes)]
-    ligne_h = " | ".join(h.ljust(largeurs[i]) for i, h in enumerate(entetes))
-    print(ligne_h)
-    print("-" * len(ligne_h))
-    for r in textes:
-        print(" | ".join(r[i].ljust(largeurs[i]) for i in range(len(entetes))))
-    print(f"({len(rows)} ligne(s))")
-    return rows
+    valeurs = [[("NULL" if v is None else str(v)) for v in ligne] for ligne in lignes]
+    largeurs = [max(len(colonnes[i]), max(len(r[i]) for r in valeurs)) for i in range(len(colonnes))]
+    entete = " | ".join(colonnes[i].ljust(largeurs[i]) for i in range(len(colonnes)))
+    print(entete)
+    print("-" * len(entete))
+    for r in valeurs:
+        print(" | ".join(r[i].ljust(largeurs[i]) for i in range(len(colonnes))))
+    print(f"({len(lignes)} ligne(s))")
 
 
-def a_droit(user: dict[str, Any], cle: str) -> bool:
-    if user[cle]:
+def a_droit(user, droit):
+    """Vérifie si le profil connecté a le droit demandé ('ecrire' ou 'supprimer')."""
+    if user[droit]:
         return True
-    print(f"[ACCÈS REFUSÉ] Action interdite pour le profil '{user['profil']}'.")
+    print(f"[ACCÈS REFUSÉ] Le profil '{user['profil']}' n'a pas ce droit.")
     return False
 
 
+def lire_mdp(message):
+    """Lit un mot de passe sans l'afficher dans le terminal."""
+    if sys.stdin.isatty():
+        return getpass.getpass(message).strip()
+    return input(message).strip()
+
+
 # ====================================================================
-# 3. AUTHENTIFICATION & GESTION DES COMPTES (MD5)
+# 3. CONNEXION ET GESTION DES UTILISATEURS (HASH MD5)
 # ====================================================================
 
 
-def saisir_mdp(invite: str) -> str:
-    """Masque la saisie du mot de passe en terminal interactif."""
-    return (getpass.getpass(invite) if sys.stdin.isatty() else input(invite)).strip()
-
-
-def lister_utilisateurs(conn: Conn) -> None:
-    afficher_resultat(
+def lister_utilisateurs(conn):
+    afficher_tableau(
         conn,
-        "COMPTES UTILISATEURS (EMPREINTES MD5)",
+        "UTILISATEURS ENREGISTRÉS (MOTS DE PASSE HACHÉS EN MD5)",
         """
-        SELECT u.id_utilisateur AS id, u.username, u.nom_complet, p.nom_profil AS profil,
-               LEFT(u.password_hash, 12) || '...' AS hash_md5
+        SELECT u.id_utilisateur AS id, u.username, u.nom_complet,
+               p.nom_profil AS profil, LEFT(u.password_hash, 12) || '...' AS hash_md5
         FROM utilisateur u
         INNER JOIN profil p ON u.id_profil = p.id_profil
         ORDER BY u.id_utilisateur;
@@ -167,102 +133,106 @@ def lister_utilisateurs(conn: Conn) -> None:
     )
 
 
-def authentifier(conn: Conn) -> dict[str, Any] | None:
-    print("\n=== CONNEXION (démo : tlenfant/password | admin/admin123 | s.curie/science123 | invite/invite123) ===")
-    query = """
-        SELECT u.id_utilisateur, u.username, u.nom_complet, p.nom_profil, p.peut_ecrire, p.peut_supprimer
+def se_connecter(conn):
+    """Authentifie un utilisateur en comparant md5(mot_de_passe) en base."""
+    print("\n--- CONNEXION ---")
+    print("Comptes démo : tlenfant/password (admin) | s.curie/science123 | invite/invite123")
+    requete = """
+        SELECT u.id_utilisateur, u.username, u.nom_complet,
+               p.nom_profil, p.peut_ecrire, p.peut_supprimer
         FROM utilisateur u
         INNER JOIN profil p ON u.id_profil = p.id_profil
         WHERE u.username = %s AND u.password_hash = md5(%s);
     """
     for essai in range(1, 4):
-        username = input("Utilisateur (vide pour retour) : ").strip()
+        username = input("Identifiant (vide pour retour) : ").strip()
         if not username:
             return None
-        mdp = saisir_mdp("Mot de passe : ")
+        mdp = lire_mdp("Mot de passe : ")
         with conn.cursor() as cur:
-            cur.execute(query, (username, mdp))
+            cur.execute(requete, (username, mdp))
             row = cur.fetchone()
         if row:
             user = {
-                "id": int(row[0]),
-                "username": str(row[1]),
-                "nom": str(row[2]),
-                "profil": str(row[3]),
-                "ecrire": bool(row[4]),
-                "supprimer": bool(row[5]),
+                "id": row[0],
+                "username": row[1],
+                "nom": row[2],
+                "profil": row[3],
+                "ecrire": row[4],
+                "supprimer": row[5],
             }
-            print(f"[OK] Connecté : {user['nom']} ({user['profil'].upper()})")
+            print(f"[OK] Bienvenue {user['nom']} (profil : {user['profil']})")
             return user
-        print(f"[ERREUR] Identifiants invalides ({essai}/3).")
+        print(f"[ERREUR] Identifiant ou mot de passe incorrect ({essai}/3).")
     return None
 
 
-def creer_compte(conn: Conn) -> None:
-    """Crée un nouvel utilisateur avec son profil et son mot de passe haché en MD5."""
-    afficher_resultat(
+def creer_utilisateur(conn):
+    """Crée un nouvel utilisateur avec choix du profil et hash MD5."""
+    afficher_tableau(
         conn,
         "PROFILS DISPONIBLES",
-        "SELECT id_profil AS id, nom_profil, peut_ecrire, peut_supprimer, description FROM profil ORDER BY id_profil;",
+        "SELECT id_profil AS id, nom_profil, peut_ecrire, peut_supprimer FROM profil ORDER BY id_profil;",
     )
-    username = saisir_texte("Nouvel identifiant (username) : ")
-    nom = saisir_texte("Nom complet : ")
-    mdp = saisir_mdp("Mot de passe (sera haché par md5) : ")
-    if not mdp:
-        print("[!] Le mot de passe ne peut pas être vide.")
+    username = input("Nouvel identifiant (username) : ").strip()
+    nom = input("Nom complet : ").strip()
+    mdp = lire_mdp("Mot de passe : ")
+    id_profil = input("ID du profil (1=admin, 2=scientifique, 3=observateur) : ").strip()
+
+    if not username or not nom or not mdp or not id_profil.isdigit():
+        print("[!] Tous les champs sont obligatoires et l'ID profil doit être un nombre.")
         return
-    id_profil = saisir_nombre("ID du profil attribué (1=admin, 2=scientifique, 3=observateur) : ")
+
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO utilisateur (username, nom_complet, password_hash, id_profil) "
-                "VALUES (%s, %s, md5(%s), %s) RETURNING id_utilisateur, password_hash;",
-                (username, nom, mdp, id_profil),
+                """
+                INSERT INTO utilisateur (username, nom_complet, password_hash, id_profil)
+                VALUES (%s, %s, md5(%s), %s)
+                RETURNING id_utilisateur, password_hash;
+                """,
+                (username, nom, mdp, int(id_profil)),
             )
-            row = cur.fetchone()
+            id_u, hash_md5 = cur.fetchone()
         conn.commit()
-        if row:
-            print(f"[OK] Compte '{username}' (#{row[0]}) créé (hash MD5 : {row[1]}).")
+        print(f"[OK] Utilisateur '{username}' (#{id_u}) créé (hash MD5 : {hash_md5}).")
     except psycopg.Error as err:
         conn.rollback()
         print(f"[ERREUR SQL] {err}")
 
 
-def supprimer_compte(conn: Conn, user_connecte: dict[str, Any] | None = None) -> None:
-    """Supprime un compte : mot de passe du compte requis, sauf pour un administrateur."""
+def supprimer_utilisateur(conn, user=None):
+    """Supprime un utilisateur : mot de passe requis, sauf pour un administrateur."""
     lister_utilisateurs(conn)
-    cible = saisir_texte("Username du compte à supprimer : ")
+    cible = input("Identifiant (username) du compte à supprimer : ").strip()
     if not cible:
         return
-    if user_connecte and cible == user_connecte["username"]:
-        print("[!] Impossible de supprimer le compte actuellement connecté.")
+    if user and cible == user["username"]:
+        print("[!] Vous ne pouvez pas supprimer le compte actuellement connecté.")
         return
 
     try:
-        # Cas 1 : déjà connecté en administrateur -> suppression sans mot de passe du compte ciblé
-        if user_connecte and user_connecte["supprimer"]:
+        # Cas 1 : déjà connecté en administrateur -> suppression sans mot de passe du compte cible
+        if user and user["supprimer"]:
             with conn.cursor() as cur:
-                cur.execute("DELETE FROM utilisateur WHERE username = %s RETURNING id_utilisateur, username;", (cible,))
+                cur.execute("DELETE FROM utilisateur WHERE username = %s RETURNING username;", (cible,))
                 suppr = cur.fetchone()
             conn.commit()
         else:
-            # Cas 2 : au démarrage ou profil non-admin -> mot de passe du compte OU authentification admin
-            mode = input(
-                "Validation : 1=Mot de passe du compte à supprimer | 2=Admin (sans mot de passe du compte) : "
-            ).strip()
+            # Cas 2 : au démarrage ou non-admin -> mot de passe du compte OU mode administrateur
+            mode = input("1 = Mot de passe du compte à supprimer | 2 = Mode admin (sans mot de passe du compte) : ").strip()
             if mode == "1":
-                mdp_cible = saisir_mdp(f"Mot de passe du compte '{cible}' : ")
+                mdp = lire_mdp(f"Mot de passe de '{cible}' : ")
                 with conn.cursor() as cur:
                     cur.execute(
-                        "DELETE FROM utilisateur WHERE username = %s AND password_hash = md5(%s) "
-                        "RETURNING id_utilisateur, username;",
-                        (cible, mdp_cible),
+                        "DELETE FROM utilisateur WHERE username = %s AND password_hash = md5(%s) RETURNING username;",
+                        (cible, mdp),
                     )
                     suppr = cur.fetchone()
                 conn.commit()
             elif mode == "2":
-                admin_user = saisir_texte("Identifiant administrateur : ")
-                admin_mdp = saisir_mdp("Mot de passe administrateur : ")
+                admin_user = input("Identifiant administrateur : ").strip()
+                admin_mdp = lire_mdp("Mot de passe administrateur : ")
                 with conn.cursor() as cur:
                     cur.execute(
                         """
@@ -274,23 +244,16 @@ def supprimer_compte(conn: Conn, user_connecte: dict[str, Any] | None = None) ->
                         (admin_user, admin_mdp),
                     )
                     if cur.fetchone() is None:
-                        print("[ACCÈS REFUSÉ] Identifiants administrateur invalides.")
+                        print("[ACCÈS REFUSÉ] Compte administrateur invalide.")
                         return
-                    if cible == admin_user:
-                        print("[!] Un administrateur ne peut pas s'auto-supprimer via le mode admin.")
-                        return
-                    cur.execute(
-                        "DELETE FROM utilisateur WHERE username = %s RETURNING id_utilisateur, username;",
-                        (cible,),
-                    )
+                    cur.execute("DELETE FROM utilisateur WHERE username = %s RETURNING username;", (cible,))
                     suppr = cur.fetchone()
                 conn.commit()
             else:
-                print("[!] Opération annulée.")
                 return
 
         if suppr:
-            print(f"[DELETE] Compte '{suppr[1]}' (#{suppr[0]}) supprimé (missions associées -> responsable NULL).")
+            print(f"[DELETE] Compte '{suppr[0]}' supprimé.")
         else:
             print("[ERREUR] Compte introuvable ou mot de passe incorrect.")
     except psycopg.Error as err:
@@ -298,404 +261,307 @@ def supprimer_compte(conn: Conn, user_connecte: dict[str, Any] | None = None) ->
         print(f"[ERREUR SQL] {err}")
 
 
-def menu_accueil(conn: Conn) -> dict[str, Any] | None:
-    """Écran de démarrage : connexion, création ou suppression de comptes."""
+def menu_accueil(conn):
+    """Écran affiché au démarrage avant d'entrer dans l'application."""
     while True:
         print(
             "\n=== ACCUEIL — EXPLORATION SPATIALE ===\n"
-            " 1. Se connecter (tlenfant/password | s.curie/science123 | invite/invite123)\n"
-            " 2. Créer un nouveau compte (choix du profil)\n"
-            " 3. Supprimer un compte (mot de passe du compte, ou admin sans mot de passe)\n"
-            " 4. Voir les comptes existants\n"
+            " 1. Se connecter\n"
+            " 2. Créer un utilisateur\n"
+            " 3. Supprimer un utilisateur\n"
             " 0. Quitter"
         )
         choix = input("Choix : ").strip()
         if choix == "0":
             return None
         if choix == "1":
-            user = authentifier(conn)
+            user = se_connecter(conn)
             if user:
                 return user
         elif choix == "2":
-            creer_compte(conn)
+            creer_utilisateur(conn)
         elif choix == "3":
-            supprimer_compte(conn)
-        elif choix == "4":
-            lister_utilisateurs(conn)
+            supprimer_utilisateur(conn)
         else:
-            print("[!] Choix invalide (0 à 4).")
-
-
-def gerer_utilisateurs(conn: Conn, user: dict[str, Any]) -> None:
-    lister_utilisateurs(conn)
-    choix = input("\nAction : 1=Créer un compte | 2=Supprimer un compte | Entrée=Retour : ").strip()
-    if choix == "1":
-        creer_compte(conn)
-    elif choix == "2":
-        supprimer_compte(conn, user_connecte=user)
+            print("[!] Choix invalide.")
 
 
 # ====================================================================
-# 4. CRUD MINIMALISTE (INSERT, UPDATE AVANT/APRÈS, DELETE VÉRIFIÉ)
+# 4. CRUD : SAISIR, MODIFIER, SUPPRIMER DES DONNÉES
 # ====================================================================
 
 
-def lister_corps(conn: Conn) -> None:
-    afficher_resultat(
-        conn,
-        "CORPS CÉLESTES (15)",
-        "SELECT id_corps AS id, nom, type_corps, distance_soleil_ua AS dist_ua FROM corps_celeste ORDER BY id_corps;",
-    )
-
-
-def lister_missions(conn: Conn) -> None:
-    filtre = input("Filtrer les missions (mot-clé ou vide = 15 dernières ajoutées) : ").strip()
+def voir_dernieres_missions(conn, limite=10):
+    """Affiche les dernières missions enregistrées (les ajouts apparaissent en premier)."""
+    filtre = input(f"Mot-clé pour chercher une mission (Entrée = {limite} dernières) : ").strip()
     if filtre:
         motif = f"%{filtre}%"
-        afficher_resultat(
+        afficher_tableau(
             conn,
-            f"MISSIONS FILTRÉES ('{filtre}')",
+            f"MISSIONS CORRESPONDANT À '{filtre}'",
             """
-            SELECT m.id_mission AS id, m.nom_mission, m.date_lancement, m.pays_operateur,
-                   m.type_mission, COALESCE(c.nom, '-') AS cible
-            FROM mission m LEFT JOIN corps_celeste c ON m.id_corps = c.id_corps
-            WHERE m.nom_mission ILIKE %s OR m.pays_operateur ILIKE %s OR COALESCE(c.nom, '') ILIKE %s
-            ORDER BY m.id_mission DESC LIMIT 20;
-            """,
-            (motif, motif, motif),
-        )
-    else:
-        afficher_resultat(
-            conn,
-            "15 DERNIÈRES MISSIONS ENREGISTRÉES (PAR ID DÉCROISSANT)",
-            """
-            SELECT m.id_mission AS id, m.nom_mission, m.date_lancement, m.pays_operateur,
-                   m.type_mission, COALESCE(c.nom, '-') AS cible
-            FROM mission m LEFT JOIN corps_celeste c ON m.id_corps = c.id_corps
+            SELECT m.id_mission AS id, m.nom_mission, m.date_lancement,
+                   m.pays_operateur, m.type_mission, COALESCE(c.nom, '-') AS cible
+            FROM mission m
+            LEFT JOIN corps_celeste c ON m.id_corps = c.id_corps
+            WHERE m.nom_mission ILIKE %s OR m.pays_operateur ILIKE %s
             ORDER BY m.id_mission DESC LIMIT 15;
             """,
+            (motif, motif),
+        )
+    else:
+        afficher_tableau(
+            conn,
+            f"{limite} DERNIÈRES MISSIONS EN BASE",
+            """
+            SELECT m.id_mission AS id, m.nom_mission, m.date_lancement,
+                   m.pays_operateur, m.type_mission, COALESCE(c.nom, '-') AS cible
+            FROM mission m
+            LEFT JOIN corps_celeste c ON m.id_corps = c.id_corps
+            ORDER BY m.id_mission DESC LIMIT %s;
+            """,
+            (limite,),
         )
 
 
-def inserer_mission(conn: Conn, user: dict[str, Any]) -> None:
+def saisir_donnees(conn, user):
+    """Option 1 : insérer une nouvelle mission ou un échantillon (relation 1:1)."""
     if not a_droit(user, "ecrire"):
         return
-    lister_corps(conn)
-    nom = saisir_texte("Nom mission : ")
-    date_l = saisir_texte("Date lancement AAAA-MM-JJ (optionnel, ex. 2026-12-07) : ", optionnel=True)
-    pays = saisir_texte("Pays / agence : ")
-    type_m = saisir_texte("Type mission (ex. Lunar Orbiter) : ")
-    lanceur = saisir_texte("Lanceur (optionnel) : ", optionnel=True)
-    masse = saisir_nombre("Masse kg (optionnel) : ", flottant=True, optionnel=True)
-    id_corps = saisir_nombre("ID corps cible (optionnel, voir liste ci-dessus) : ", optionnel=True)
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO mission (
-                    nom_mission, date_lancement, pays_operateur, type_mission,
-                    lanceur, masse_kg, id_corps, id_responsable
+
+    choix = input("Saisir : 1 = Nouvelle mission | 2 = Nouvel échantillon (1:1) : ").strip()
+
+    if choix == "1":
+        afficher_tableau(conn, "CORPS CÉLESTES", "SELECT id_corps AS id, nom, type_corps FROM corps_celeste ORDER BY id_corps;")
+        nom = input("Nom de la mission : ").strip()
+        date_l = input("Date lancement AAAA-MM-JJ (Entrée si vide) : ").strip() or None
+        pays = input("Pays / agence : ").strip()
+        type_m = input("Type de mission (ex. Lunar Orbiter) : ").strip()
+        id_corps_txt = input("ID du corps ciblé (Entrée si aucun) : ").strip()
+        id_corps = int(id_corps_txt) if id_corps_txt.isdigit() else None
+
+        if not nom or not pays or not type_m:
+            print("[!] Nom, pays et type sont obligatoires.")
+            return
+
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO mission (nom_mission, date_lancement, pays_operateur, type_mission, id_corps, id_responsable)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    RETURNING id_mission;
+                    """,
+                    (nom, date_l, pays, type_m, id_corps, user["id"]),
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id_mission;
-                """,
-                (nom, date_l, pays, type_m, lanceur, masse, id_corps, user["id"]),
-            )
-            row = cur.fetchone()
-        conn.commit()
-        if row:
-            print(f"\n[INSERT OK] Mission '{nom}' enregistrée avec l'ID #{row[0]}.")
-            afficher_resultat(
+                id_nouvelle = cur.fetchone()[0]
+            conn.commit()
+            print(f"\n[INSERT OK] Mission '{nom}' ajoutée avec l'ID #{id_nouvelle}.")
+            # Affiche aussitôt les 5 dernières missions pour voir l'ajout en direct
+            afficher_tableau(
                 conn,
-                "PREUVE D'ENREGISTREMENT (visible via option 16)",
+                "5 DERNIÈRES MISSIONS EN BASE (PREUVE D'AJOUT)",
                 """
                 SELECT m.id_mission AS id, m.nom_mission, m.date_lancement, m.pays_operateur,
                        m.type_mission, COALESCE(c.nom, '-') AS cible
                 FROM mission m LEFT JOIN corps_celeste c ON m.id_corps = c.id_corps
-                WHERE m.id_mission = %s;
+                ORDER BY m.id_mission DESC LIMIT 5;
                 """,
-                (row[0],),
             )
-    except psycopg.Error as err:
-        conn.rollback()
-        print(f"[ERREUR SQL] Insertion annulée : {err}")
+        except psycopg.Error as err:
+            conn.rollback()
+            print(f"[ERREUR SQL] Insertion annulée : {err}")
+
+    elif choix == "2":
+        voir_dernieres_missions(conn, limite=10)
+        id_mission_txt = input("ID de la mission associée : ").strip()
+        code = input("Code unique du tube (ex. CHG-05-OCE) : ").strip()
+        roche = input("Type de roche : ").strip()
+        masse_txt = input("Masse en grammes (> 0) : ").strip().replace(",", ".")
+
+        if not id_mission_txt.isdigit() or not code or not roche:
+            print("[!] Saisie invalide.")
+            return
+        try:
+            masse = float(masse_txt)
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO echantillon (code_tube, type_roche, masse_grammes, id_mission)
+                    VALUES (%s, %s, %s, %s)
+                    ON CONFLICT (id_mission) DO UPDATE
+                        SET code_tube = EXCLUDED.code_tube,
+                            type_roche = EXCLUDED.type_roche,
+                            masse_grammes = EXCLUDED.masse_grammes
+                    RETURNING id_echantillon;
+                    """,
+                    (code, roche, masse, int(id_mission_txt)),
+                )
+                id_ech = cur.fetchone()[0]
+            conn.commit()
+            print(f"[INSERT/UPDATE OK] Échantillon #{id_ech} ('{code}') enregistré pour mission #{id_mission_txt}.")
+        except (ValueError, psycopg.Error) as err:
+            conn.rollback()
+            print(f"[ERREUR] {err}")
 
 
-def inserer_echantillon(conn: Conn, user: dict[str, Any]) -> None:
+def modifier_donnees(conn, user):
+    """Option 2 : modifie le type d'une mission et affiche Avant / Après."""
     if not a_droit(user, "ecrire"):
         return
-    lister_missions(conn)
-    code = saisir_texte("Code tube unique (ex. CHG-05-OCE) : ")
-    roche = saisir_texte("Type de roche : ")
-    masse = saisir_nombre("Masse en grammes (> 0) : ", flottant=True)
-    id_mission = saisir_nombre("ID mission (relation 1:1) : ")
+
+    voir_dernieres_missions(conn, limite=10)
+    id_txt = input("ID de la mission à modifier : ").strip()
+    nouveau_type = input("Nouveau type de mission : ").strip()
+    if not id_txt.isdigit() or not nouveau_type:
+        print("[!] Saisie invalide.")
+        return
+
+    id_m = int(id_txt)
     try:
         with conn.cursor() as cur:
+            cur.execute("SELECT nom_mission, type_mission FROM mission WHERE id_mission = %s;", (id_m,))
+            avant = cur.fetchone()
+            if not avant:
+                print("[!] Mission introuvable.")
+                return
             cur.execute(
-                """
-                INSERT INTO echantillon (code_tube, type_roche, masse_grammes, id_mission)
-                VALUES (%s, %s, %s, %s)
-                ON CONFLICT (id_mission) DO UPDATE
-                    SET code_tube = EXCLUDED.code_tube,
-                        type_roche = EXCLUDED.type_roche,
-                        masse_grammes = EXCLUDED.masse_grammes
-                RETURNING id_echantillon;
-                """,
-                (code, roche, masse, id_mission),
+                "UPDATE mission SET type_mission = %s WHERE id_mission = %s RETURNING nom_mission, type_mission;",
+                (nouveau_type, id_m),
             )
-            row = cur.fetchone()
+            apres = cur.fetchone()
         conn.commit()
-        if row:
-            print(f"[UPSERT 1:1] Échantillon #{row[0]} ('{code}') enregistré pour mission #{id_mission}.")
+        print(f"[UPDATE OK] Avant : {avant[0]} -> '{avant[1]}'")
+        print(f"[UPDATE OK] Après : {apres[0]} -> '{apres[1]}'")
     except psycopg.Error as err:
         conn.rollback()
         print(f"[ERREUR SQL] {err}")
 
 
-def inserer_trajectoire(conn: Conn, user: dict[str, Any]) -> None:
-    if not a_droit(user, "ecrire"):
-        return
-    lister_corps(conn)
-    dep = saisir_nombre("ID départ : ")
-    arr = saisir_nombre("ID arrivée : ")
-    dv = saisir_nombre("Delta-v en m/s (> 0) : ", flottant=True)
-    jours = saisir_nombre("Durée en jours (> 0) : ", flottant=True)
-    transfert = saisir_texte("Type de transfert : ")
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO trajectoire_orbitale (id_corps_depart, id_corps_arrivee, delta_v_ms, duree_jours, type_transfert)
-                VALUES (%s, %s, %s, %s, %s) RETURNING id_trajectoire;
-                """,
-                (dep, arr, dv, jours, transfert),
-            )
-            row = cur.fetchone()
-        conn.commit()
-        if row:
-            print(f"[INSERT] Trajectoire #{row[0]} créée.")
-    except psycopg.Error as err:
-        conn.rollback()
-        print(f"[ERREUR SQL] {err}")
-
-
-def modifier_enregistrement(conn: Conn, user: dict[str, Any]) -> None:
-    if not a_droit(user, "ecrire"):
-        return
-    choix = input("Modifier : 1=Mission | 2=Échantillon : ").strip()
-    try:
-        if choix == "1":
-            lister_missions(conn)
-            id_m = saisir_nombre("ID mission : ")
-            nouveau_type = saisir_texte("Nouveau type de mission : ")
-            nouveau_lanceur = saisir_texte("Nouveau lanceur (vide = inchangé) : ", optionnel=True)
-            with conn.cursor() as cur:
-                cur.execute("SELECT nom_mission, type_mission, lanceur FROM mission WHERE id_mission = %s;", (id_m,))
-                avant = cur.fetchone()
-                if not avant:
-                    print("[!] Mission introuvable.")
-                    return
-                cur.execute(
-                    "UPDATE mission SET type_mission = %s, lanceur = COALESCE(%s, lanceur) "
-                    "WHERE id_mission = %s RETURNING nom_mission, type_mission, lanceur;",
-                    (nouveau_type, nouveau_lanceur, id_m),
-                )
-                apres = cur.fetchone()
-            conn.commit()
-            print(f"[UPDATE] Avant : {avant}\n[UPDATE] Après : {apres}")
-        elif choix == "2":
-            afficher_resultat(
-                conn,
-                "ÉCHANTILLONS",
-                "SELECT id_echantillon AS id, code_tube, type_roche, masse_grammes FROM echantillon ORDER BY id_echantillon;",
-            )
-            id_e = saisir_nombre("ID échantillon : ")
-            roche = saisir_texte("Nouveau type de roche : ")
-            masse = saisir_nombre("Nouvelle masse (g) : ", flottant=True)
-            with conn.cursor() as cur:
-                cur.execute("SELECT code_tube, type_roche, masse_grammes FROM echantillon WHERE id_echantillon = %s;", (id_e,))
-                avant = cur.fetchone()
-                if not avant:
-                    print("[!] Échantillon introuvable.")
-                    return
-                cur.execute(
-                    "UPDATE echantillon SET type_roche = %s, masse_grammes = %s "
-                    "WHERE id_echantillon = %s RETURNING code_tube, type_roche, masse_grammes;",
-                    (roche, masse, id_e),
-                )
-                apres = cur.fetchone()
-            conn.commit()
-            print(f"[UPDATE] Avant : {avant}\n[UPDATE] Après : {apres}")
-    except psycopg.Error as err:
-        conn.rollback()
-        print(f"[ERREUR SQL] {err}")
-
-
-def supprimer_enregistrement(conn: Conn, user: dict[str, Any]) -> None:
+def supprimer_donnees(conn, user):
+    """Option 3 : supprime une mission (admin uniquement) et vérifie sa disparition."""
     if not a_droit(user, "supprimer"):
         return
-    choix = input("Supprimer : 1=Échantillon | 2=Mission | 3=Trajectoire : ").strip()
-    requetes = {
-        "1": (
-            "DELETE FROM echantillon WHERE id_echantillon = %s RETURNING id_echantillon, code_tube;",
-            "SELECT COUNT(*) FROM echantillon WHERE id_echantillon = %s;",
-        ),
-        "2": (
-            "DELETE FROM mission WHERE id_mission = %s RETURNING id_mission, nom_mission;",
-            "SELECT COUNT(*) FROM mission WHERE id_mission = %s;",
-        ),
-        "3": (
-            "DELETE FROM trajectoire_orbitale WHERE id_trajectoire = %s RETURNING id_trajectoire, type_transfert;",
-            "SELECT COUNT(*) FROM trajectoire_orbitale WHERE id_trajectoire = %s;",
-        ),
-    }
-    if choix not in requetes:
-        return
-    if choix == "1":
-        afficher_resultat(conn, "ÉCHANTILLONS", "SELECT id_echantillon AS id, code_tube, type_roche FROM echantillon ORDER BY 1;")
-    elif choix == "2":
-        lister_missions(conn)
-    else:
-        afficher_graphe(conn)
 
-    id_cible = saisir_nombre("ID à supprimer : ")
-    q_del, q_verif = requetes[choix]
+    voir_dernieres_missions(conn, limite=10)
+    id_txt = input("ID de la mission à supprimer : ").strip()
+    if not id_txt.isdigit():
+        print("[!] ID invalide.")
+        return
+
+    id_m = int(id_txt)
     try:
         with conn.cursor() as cur:
-            cur.execute(q_del, (id_cible,))
+            cur.execute("DELETE FROM mission WHERE id_mission = %s RETURNING id_mission, nom_mission;", (id_m,))
             suppr = cur.fetchone()
             if not suppr:
-                print("[!] Enregistrement introuvable.")
+                print("[!] Mission introuvable.")
                 return
             conn.commit()
-            cur.execute(q_verif, (id_cible,))
-            restant = cur.fetchone()
-            nb = restant[0] if restant else -1
-        print(f"[DELETE] Supprimé : {suppr} | [VÉRIF] Lignes restantes : {nb}")
+            cur.execute("SELECT COUNT(*) FROM mission WHERE id_mission = %s;", (id_m,))
+            restant = cur.fetchone()[0]
+        print(f"[DELETE OK] Mission #{suppr[0]} ('{suppr[1]}') supprimée.")
+        print(f"[VÉRIFICATION] Lignes restantes avec id_mission = {id_m} : {restant}")
     except psycopg.Error as err:
         conn.rollback()
         print(f"[ERREUR SQL] {err}")
 
 
 # ====================================================================
-# 5. LES 3 ÉTATS SQL MULTI-TABLES
+# 5. PRODUCTION DES 3 ÉTATS SQL MULTI-TABLES
 # ====================================================================
 
 
-def etat_1(conn: Conn) -> None:
-    afficher_resultat(
-        conn,
-        "ÉTAT 1 (INNER JOIN 5 TABLES) : MISSIONS SUIVIES & INSTRUMENTS",
-        """
-        SELECT m.nom_mission, m.date_lancement, c.nom AS cible,
-               COALESCE(u.nom_complet, 'Non assigné') AS responsable,
-               i.nom_instrument, mi.role
-        FROM mission m
-        INNER JOIN corps_celeste c ON m.id_corps = c.id_corps
-        LEFT JOIN utilisateur u ON m.id_responsable = u.id_utilisateur
-        INNER JOIN mission_instrument mi ON m.id_mission = mi.id_mission
-        INNER JOIN instrument_scientifique i ON mi.id_instrument = i.id_instrument
-        WHERE m.echec_lancement = FALSE
-        ORDER BY m.date_lancement DESC, m.nom_mission, i.nom_instrument;
-        """,
-    )
+def produire_etats(conn):
+    """Option 4 : exécute les 3 états SQL (INNER JOIN, LEFT JOIN, GROUP BY + HAVING)."""
+    choix = input("État : 1=INNER JOIN | 2=LEFT JOIN | 3=GROUP BY+HAVING | 4=Les 3 [défaut] : ").strip() or "4"
 
+    if choix in ("1", "4"):
+        afficher_tableau(
+            conn,
+            "ÉTAT 1 (INNER JOIN) : MISSIONS SUIVIES ET INSTRUMENTS",
+            """
+            SELECT m.nom_mission, m.date_lancement, c.nom AS cible,
+                   COALESCE(u.nom_complet, 'Non assigné') AS responsable,
+                   i.nom_instrument, mi.role
+            FROM mission m
+            INNER JOIN corps_celeste c ON m.id_corps = c.id_corps
+            LEFT JOIN utilisateur u ON m.id_responsable = u.id_utilisateur
+            INNER JOIN mission_instrument mi ON m.id_mission = mi.id_mission
+            INNER JOIN instrument_scientifique i ON mi.id_instrument = i.id_instrument
+            WHERE m.echec_lancement = FALSE
+            ORDER BY m.date_lancement DESC, m.nom_mission;
+            """,
+        )
 
-def etat_2(conn: Conn) -> None:
-    afficher_resultat(
-        conn,
-        "ÉTAT 2 (LEFT JOIN) : COUVERTURE DES 15 CORPS CÉLESTES",
-        """
-        SELECT c.nom AS astre, c.type_corps, c.distance_soleil_ua AS dist_ua,
-               COUNT(m.id_mission) AS nb_missions,
-               SUM(CASE WHEN m.echec_lancement THEN 1 ELSE 0 END) AS echecs,
-               COALESCE(TO_CHAR(MAX(m.date_lancement), 'YYYY-MM-DD'), 'Aucune') AS dernier_tir
-        FROM corps_celeste c
-        LEFT JOIN mission m ON c.id_corps = m.id_corps
-        GROUP BY c.id_corps, c.nom, c.type_corps, c.distance_soleil_ua
-        ORDER BY nb_missions DESC, c.distance_soleil_ua ASC NULLS LAST, c.nom;
-        """,
-    )
+    if choix in ("2", "4"):
+        afficher_tableau(
+            conn,
+            "ÉTAT 2 (LEFT JOIN) : NOMBRE DE MISSIONS POUR LES 15 CORPS CÉLESTES",
+            """
+            SELECT c.nom AS astre, c.type_corps, COUNT(m.id_mission) AS nb_missions,
+                   COALESCE(TO_CHAR(MAX(m.date_lancement), 'YYYY-MM-DD'), 'Aucune') AS dernier_tir
+            FROM corps_celeste c
+            LEFT JOIN mission m ON c.id_corps = m.id_corps
+            GROUP BY c.id_corps, c.nom, c.type_corps
+            ORDER BY nb_missions DESC, c.nom;
+            """,
+        )
 
-
-def etat_3(conn: Conn) -> None:
-    afficher_resultat(
-        conn,
-        "ÉTAT 3 (GROUP BY + HAVING) : BILAN DES ÉCHANTILLONS PAR ASTRE",
-        """
-        SELECT c.nom AS astre, COUNT(e.id_echantillon) AS nb_echantillons,
-               ROUND(SUM(e.masse_grammes), 2) AS masse_totale_g,
-               ROUND(AVG(e.masse_grammes), 2) AS masse_moyenne_g
-        FROM corps_celeste c
-        INNER JOIN mission m ON c.id_corps = m.id_corps
-        INNER JOIN echantillon e ON m.id_mission = e.id_mission
-        GROUP BY c.nom
-        HAVING COUNT(e.id_echantillon) >= 1
-        ORDER BY masse_totale_g DESC;
-        """,
-    )
+    if choix in ("3", "4"):
+        afficher_tableau(
+            conn,
+            "ÉTAT 3 (GROUP BY + HAVING) : BILAN DES ÉCHANTILLONS PAR ASTRE",
+            """
+            SELECT c.nom AS astre, COUNT(e.id_echantillon) AS nb_echantillons,
+                   ROUND(SUM(e.masse_grammes), 2) AS masse_totale_g,
+                   ROUND(AVG(e.masse_grammes), 2) AS masse_moyenne_g
+            FROM corps_celeste c
+            INNER JOIN mission m ON c.id_corps = m.id_corps
+            INNER JOIN echantillon e ON m.id_mission = e.id_mission
+            GROUP BY c.nom
+            HAVING COUNT(e.id_echantillon) >= 1
+            ORDER BY masse_totale_g DESC;
+            """,
+        )
 
 
 # ====================================================================
-# 6. GRAPHE ORIENTÉ PONDÉRÉ & DIJKSTRA
+# 6. GRAPHE ORBITAL ET ALGORITHME DE DIJKSTRA
 # ====================================================================
 
 
-def afficher_graphe(conn: Conn) -> None:
-    afficher_resultat(
-        conn,
-        "RÉSEAU ORBITAL (GRAPHE ORIENTÉ PONDÉRÉ)",
-        """
-        SELECT t.id_trajectoire AS id, cd.nom AS depart, ca.nom AS arrivee,
-               t.delta_v_ms, t.duree_jours,
-               CASE WHEN tr.id_trajectoire IS NOT NULL THEN 'Double sens' ELSE 'Sens unique' END AS sens,
-               t.type_transfert
-        FROM trajectoire_orbitale t
-        INNER JOIN corps_celeste cd ON t.id_corps_depart = cd.id_corps
-        INNER JOIN corps_celeste ca ON t.id_corps_arrivee = ca.id_corps
-        LEFT JOIN trajectoire_orbitale tr
-            ON tr.id_corps_depart = t.id_corps_arrivee AND tr.id_corps_arrivee = t.id_corps_depart
-        ORDER BY cd.nom, t.delta_v_ms;
-        """,
-    )
-
-
-def dijkstra(
-    adjacence: dict[str, list[tuple[str, float, float, str]]],
-    depart: str,
-    arrivee: str,
-    critere: str = "delta_v",
-) -> list[tuple[str, str, float, float, str]] | None:
-    """Algorithme de Dijkstra : trouve le chemin de coût minimal (delta_v ou duree)."""
+def dijkstra(graphe, depart, arrivee, critere="delta_v"):
+    """Algorithme de Dijkstra : calcule le plus court chemin selon 'delta_v' ou 'duree'."""
     if depart == arrivee:
         return []
 
-    # 1. Initialisation : file de priorité (coût cumulé, sommet) et dictionnaire des distances
-    file_priorite: list[tuple[float, str]] = [(0.0, depart)]
-    meilleurs_couts: dict[str, float] = {depart: 0.0}
-    precedents: dict[str, tuple[str, float, float, str]] = {}
+    # File de priorité contenant des couples (coût_cumulé, nom_astre)
+    file_priorite = [(0.0, depart)]
+    distances = {depart: 0.0}
+    precedents = {}
 
-    # 2. Parcours glouton : on extrait toujours le sommet non traité au coût le plus faible
     while file_priorite:
-        cout_actuel, sommet = heapq.heappop(file_priorite)
-        if cout_actuel > meilleurs_couts.get(sommet, float("inf")):
+        cout_actuel, astre = heapq.heappop(file_priorite)
+        if cout_actuel > distances.get(astre, float("inf")):
             continue
-        if sommet == arrivee:
+        if astre == arrivee:
             break
 
-        # 3. Relaxation des arêtes sortantes du sommet courant
-        for voisin, dv, jours, transfert in adjacence.get(sommet, []):
+        # On teste chaque trajectoire sortante depuis l'astre courant
+        for voisin, dv, jours, transfert in graphe.get(astre, []):
             poids = dv if critere == "delta_v" else jours
             nouveau_cout = cout_actuel + poids
-            if nouveau_cout < meilleurs_couts.get(voisin, float("inf")):
-                meilleurs_couts[voisin] = nouveau_cout
-                precedents[voisin] = (sommet, dv, jours, transfert)
+            if nouveau_cout < distances.get(voisin, float("inf")):
+                distances[voisin] = nouveau_cout
+                precedents[voisin] = (astre, dv, jours, transfert)
                 heapq.heappush(file_priorite, (nouveau_cout, voisin))
 
     if arrivee not in precedents:
         return None
 
-    # 4. Reconstruction du chemin optimal en remontant depuis l'arrivée jusqu'au départ
-    etapes: list[tuple[str, str, float, float, str]] = []
+    # Reconstruction du chemin de l'arrivée vers le départ
+    etapes = []
     courant = arrivee
     while courant != depart:
         prec, dv, jours, transfert = precedents[courant]
@@ -705,11 +571,12 @@ def dijkstra(
     return etapes
 
 
-def itineraire_dijkstra(conn: Conn) -> None:
-    """Charge le graphe orbital depuis PostgreSQL puis appelle dijkstra()."""
+def calculer_itineraire(conn):
+    """Option 5 : charge le graphe depuis PostgreSQL et lance Dijkstra."""
     with conn.cursor() as cur:
         cur.execute("SELECT id_corps, nom FROM corps_celeste ORDER BY id_corps;")
-        corps = {int(r[0]): str(r[1]) for r in cur.fetchall()}
+        corps = {row[0]: row[1] for row in cur.fetchall()}
+
         cur.execute(
             """
             SELECT cd.nom, ca.nom, t.delta_v_ms, t.duree_jours, t.type_transfert
@@ -718,211 +585,77 @@ def itineraire_dijkstra(conn: Conn) -> None:
             INNER JOIN corps_celeste ca ON t.id_corps_arrivee = ca.id_corps;
             """
         )
-        adjacence: dict[str, list[tuple[str, float, float, str]]] = {}
-        for dep, arr, dv, j, tr in cur.fetchall():
-            adjacence.setdefault(str(dep), []).append((str(arr), float(dv), float(j), str(tr)))
+        graphe = {}
+        for dep, arr, dv, jours, transfert in cur.fetchall():
+            graphe.setdefault(dep, []).append((arr, float(dv), float(jours), transfert))
 
-    print("\n" + " | ".join(f"#{k}:{v}" for k, v in corps.items()))
-    id_dep = saisir_nombre("ID départ : ")
-    id_arr = saisir_nombre("ID arrivée : ")
-    if id_dep not in corps or id_arr not in corps:
-        print("[!] ID invalide.")
+    print("\nAstres : " + " | ".join(f"#{k}={v}" for k, v in corps.items()))
+    id_dep = input("ID astre de départ (ex. 3 pour Earth) : ").strip()
+    id_arr = input("ID astre d'arrivée (ex. 5 pour Jupiter) : ").strip()
+    if not id_dep.isdigit() or not id_arr.isdigit() or int(id_dep) not in corps or int(id_arr) not in corps:
+        print("[!] ID d'astre invalide.")
         return
 
-    critere = "duree" if input("Critère : 1=Delta-v (défaut) | 2=Durée : ").strip() == "2" else "delta_v"
-    depart, arrivee = corps[id_dep], corps[id_arr]
-    etapes = dijkstra(adjacence, depart, arrivee, critere)
+    critere = "duree" if input("Critère : 1=Delta-v [défaut] | 2=Durée : ").strip() == "2" else "delta_v"
+    depart, arrivee = corps[int(id_dep)], corps[int(id_arr)]
+    etapes = dijkstra(graphe, depart, arrivee, critere)
 
     if etapes is None:
-        print(f"[!] Aucun chemin orienté de {depart} vers {arrivee}.")
+        print(f"[!] Aucun chemin trouvé de {depart} vers {arrivee}.")
         return
     if not etapes:
-        print("Déjà sur place (0 m/s, 0 j).")
+        print("Déjà sur place (0 m/s, 0 jour).")
         return
 
-    print(f"\n[OK] Chemin optimal Dijkstra ({critere}) {depart} -> {arrivee} :")
-    for u, v, dv, j, tr in etapes:
-        print(f"  {u} -> {v} | {dv:.0f} m/s | {j:.1f} j ({tr})")
+    print(f"\n[DIJKSTRA] Meilleur chemin ({critere}) de {depart} vers {arrivee} :")
+    for u, v, dv, jours, transfert in etapes:
+        print(f"  {u} -> {v} | {dv:.0f} m/s | {jours:.1f} j ({transfert})")
     print(f"  TOTAL : {sum(e[2] for e in etapes):.0f} m/s | {sum(e[3] for e in etapes):.1f} jours")
 
 
 # ====================================================================
-# 7. DÉMO TRANSACTIONS SQL & PROPRIÉTÉS ACID
+# 7. LES 2 INDEX SECONDAIRES ET UN EXPLAIN ANALYZE SIMPLE
 # ====================================================================
 
 
-def _compter_externe(nom_mission: str) -> int:
-    with connecter() as c2, c2.cursor() as cur2:
-        cur2.execute("SELECT COUNT(*) FROM mission WHERE nom_mission = %s;", (nom_mission,))
-        row = cur2.fetchone()
-    return int(row[0]) if row else 0
+def voir_index_et_explain(conn):
+    """Option 7 : affiche les 2 index créés sur mission et un EXPLAIN ANALYZE simple."""
+    afficher_tableau(
+        conn,
+        "LES 2 INDEX SECONDAIRES CRÉÉS SUR LA TABLE MISSION",
+        """
+        SELECT indexname AS nom_index, indexdef AS definition_sql
+        FROM pg_indexes
+        WHERE schemaname = 'public' AND indexname LIKE 'idx_%'
+        ORDER BY indexname;
+        """,
+    )
 
-
-def demo_acid(conn: Conn, user: dict[str, Any]) -> None:
-    if not a_droit(user, "ecrire"):
-        return
-    choix = input("ACID : 1=ROLLBACK auto (Atomicité/Cohérence/Isolation) | 2=COMMIT multi-tables : ").strip()
-    conn.rollback()
-
-    if choix == "1":
-        nom = "TX-ACID-ROLLBACK-DEMO"
-        try:
-            with conn.transaction(), conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO mission (nom_mission, date_lancement, pays_operateur, type_mission, id_corps, id_responsable)
-                    VALUES (%s, CURRENT_DATE, 'ESA', 'Test ACID', (SELECT id_corps FROM corps_celeste WHERE nom = 'Moon'), %s)
-                    RETURNING id_mission;
-                    """,
-                    (nom, user["id"]),
-                )
-                row = cur.fetchone()
-                id_m = row[0] if row else -1
-                print(f"[TX] Étape 1 : mission '{nom}' insérée (#{id_m}).")
-                print(f"[ISOLATION] Connexion 2 voit {_compter_externe(nom)} ligne avant COMMIT.")
-                print("[TX] Étape 2 : insertion masse négative (-5 g) -> violation CHECK...")
-                cur.execute(
-                    "INSERT INTO echantillon (code_tube, type_roche, masse_grammes, id_mission) VALUES ('TX-ERR', 'Test', -5, %s);",
-                    (id_m,),
-                )
-        except psycopg.Error as err:
-            print(f"[COHÉRENCE + ROLLBACK] {str(err).splitlines()[0]}")
-        print(f"[ATOMICITÉ] Lignes '{nom}' restantes après ROLLBACK : {_compter_externe(nom)}")
-
-    elif choix == "2":
-        lister_corps(conn)
-        afficher_resultat(conn, "INSTRUMENTS", "SELECT id_instrument AS id, nom_instrument FROM instrument_scientifique ORDER BY 1;")
-        nom = saisir_texte("Nom mission : ")
-        id_corps = saisir_nombre("ID corps : ")
-        id_instr = saisir_nombre("ID instrument : ")
-        code = saisir_texte("Code tube échantillon : ")
-        masse = saisir_nombre("Masse (g > 0) : ", flottant=True)
-        try:
-            with conn.transaction(), conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO mission (nom_mission, date_lancement, pays_operateur, type_mission, id_corps, id_responsable) "
-                    "VALUES (%s, CURRENT_DATE, 'ESA', 'Mission ACID', %s, %s) RETURNING id_mission;",
-                    (nom, id_corps, user["id"]),
-                )
-                row = cur.fetchone()
-                id_m = row[0] if row else -1
-                cur.execute(
-                    "INSERT INTO mission_instrument (id_mission, id_instrument, role) VALUES (%s, %s, 'Principal');",
-                    (id_m, id_instr),
-                )
-                cur.execute(
-                    "INSERT INTO echantillon (code_tube, type_roche, masse_grammes, id_mission) VALUES (%s, 'Basalte', %s, %s);",
-                    (code, masse, id_m),
-                )
-                print(f"[ISOLATION] Avant COMMIT -> Connexion 2 voit {_compter_externe(str(nom))} ligne.")
-            print(f"[DURABILITÉ] Après COMMIT -> Connexion 2 voit {_compter_externe(str(nom))} ligne.")
-        except psycopg.Error as err:
-            print(f"[ROLLBACK] {err}")
-
-
-# ====================================================================
-# 8. INDEXATION & BENCHMARK EXPLAIN (ANALYZE, VERBOSE, BUFFERS)
-# ====================================================================
-
-
-def menu_index_explain(conn: Conn, user: dict[str, Any]) -> None:
-    choix = input("Index : 1=Inventaire schéma public | 2=Benchmark EXPLAIN Avant/Après : ").strip()
-    if choix == "1":
-        afficher_resultat(
-            conn,
-            "INDEX ACTIFS DU SCHÉMA PUBLIC (PK / UNIQUE / EXPLICITES)",
+    print("\n=== EXPLAIN ANALYZE : RECHERCHE PAR PAYS ET DATE SUR MISSION ===")
+    with conn.cursor() as cur:
+        cur.execute(
             """
-            SELECT t.relname AS table_nom, i.relname AS index_nom,
-                   CASE WHEN ix.indisprimary THEN 'PK' WHEN ix.indisunique THEN 'UNIQUE' ELSE 'EXPLICITE' END AS origine,
-                   pg_size_pretty(pg_relation_size(i.oid)) AS taille,
-                   pg_stat_get_numscans(i.oid) AS scans
-            FROM pg_index ix
-            JOIN pg_class t ON t.oid = ix.indrelid
-            JOIN pg_class i ON i.oid = ix.indexrelid
-            JOIN pg_namespace n ON n.oid = t.relnamespace
-            WHERE n.nspname = 'public'
-            ORDER BY t.relname, ix.indisprimary DESC, ix.indisunique DESC, i.relname;
-            """,
+            EXPLAIN ANALYZE
+            SELECT nom_mission, date_lancement
+            FROM mission
+            WHERE pays_operateur = 'United States'
+            ORDER BY date_lancement DESC;
+            """
         )
-        return
-
-    if choix != "2" or not a_droit(user, "ecrire"):
-        return
-
-    vol = saisir_nombre("Nombre de lignes TEMP TABLE [défaut 200000 ; 1000000 pour TP] : ", optionnel=True) or 200_000
-    cible = input("Code paquet [défaut TEL-3] : ").strip() or "TEL-3"
-    q_exp = "EXPLAIN (ANALYZE, VERBOSE, BUFFERS) SELECT * FROM telemetrie_spatiale WHERE code_paquet = %s;"
-
-    try:
-        with conn.cursor() as cur:
-            print(f"\n[1/4] Génération de {vol:,} lignes dans TEMP TABLE telemetrie_spatiale...")
-            cur.execute("DROP TABLE IF EXISTS telemetrie_spatiale;")
-            cur.execute(
-                """
-                CREATE TEMP TABLE telemetrie_spatiale (
-                    id_telemetrie BIGSERIAL PRIMARY KEY,
-                    code_paquet VARCHAR(30) NOT NULL,
-                    id_mission INTEGER NOT NULL,
-                    debit_kbps NUMERIC(6, 2),
-                    bande_frequence VARCHAR(20)
-                );
-                """
-            )
-            cur.execute(
-                """
-                INSERT INTO telemetrie_spatiale (code_paquet, id_mission, debit_kbps, bande_frequence)
-                SELECT 'TEL-' || i, floor(random() * 279)::int + 1, ROUND((3 + random() * 7)::numeric, 2),
-                       (ARRAY['BANDE_S', 'BANDE_X', 'BANDE_KA'])[1 + floor(random() * 3)::int]
-                FROM generate_series(1, %s) AS g(i);
-                """,
-                (vol,),
-            )
-            cur.execute("ANALYZE telemetrie_spatiale;")
-            conn.commit()
-
-            cur.execute(q_exp, (cible,), prepare=False)
-            avant = [str(r[0]) for r in cur.fetchall()]
-            print("\n[2/4] AVANT index (Seq Scan) :\n  " + "\n  ".join(avant))
-
-            cur.execute("CREATE INDEX idx_tel_code ON telemetrie_spatiale (code_paquet);")
-            cur.execute("ANALYZE telemetrie_spatiale;")
-            conn.commit()
-
-            cur.execute(q_exp, (cible,), prepare=False)
-            apres = [str(r[0]) for r in cur.fetchall()]
-            print("\n[3/4] APRÈS index (Index Scan) :\n  " + "\n  ".join(apres))
-
-            cur.execute(
-                "SELECT pg_size_pretty(pg_table_size('telemetrie_spatiale')), "
-                "pg_size_pretty(pg_indexes_size('telemetrie_spatiale'));"
-            )
-            tailles = cur.fetchone()
-            cur.execute("DROP TABLE IF EXISTS telemetrie_spatiale;")
-            conn.commit()
-
-        motif = re.compile(r"Execution Time:\s*([0-9.]+)\s*ms")
-        t1 = next((float(m.group(1)) for line in avant if (m := motif.search(line))), None)
-        t2 = next((float(m.group(1)) for line in apres if (m := motif.search(line))), None)
-        if t1 and t2:
-            print(f"\n[4/4] GAIN : {t1:.3f} ms -> {t2:.3f} ms (x{t1 / t2:.1f})")
-        if tailles:
-            print(f"      TAILLE : Table = {tailles[0]} | Index = {tailles[1]}")
-    except psycopg.Error as err:
-        conn.rollback()
-        print(f"[ERREUR SQL] {err}")
+        for ligne in cur.fetchall():
+            print(" ", ligne[0])
 
 
 # ====================================================================
-# 9. BOUCLE PRINCIPALE
+# 8. PROGRAMME PRINCIPAL
 # ====================================================================
 
 
-def main() -> None:
-    configurer_utf8()
+def main():
     try:
-        assurer_base_existe()
+        creer_base_si_absente()
     except psycopg.OperationalError as err:
-        print(f"[ERREUR CONNEXION] {err}\n-> Vérifiez DB_CONFIG (notamment 'password') en haut de app.py.")
+        print(f"[ERREUR CONNEXION] {err}\n-> Vérifiez DB_CONFIG['password'] en haut de app.py.")
         return
 
     with connecter() as conn:
@@ -931,51 +664,48 @@ def main() -> None:
         if not user:
             return
 
-        actions = {
-            "1": lambda: inserer_mission(conn, user),
-            "2": lambda: inserer_echantillon(conn, user),
-            "3": lambda: inserer_trajectoire(conn, user),
-            "4": lambda: modifier_enregistrement(conn, user),
-            "5": lambda: supprimer_enregistrement(conn, user),
-            "6": lambda: etat_1(conn),
-            "7": lambda: etat_2(conn),
-            "8": lambda: etat_3(conn),
-            "9": lambda: afficher_graphe(conn),
-            "10": lambda: itineraire_dijkstra(conn),
-            "11": lambda: gerer_utilisateurs(conn, user),
-            "13": lambda: demo_acid(conn, user),
-            "14": lambda: menu_index_explain(conn, user),
-            "15": lambda: initialiser_bdd(conn, forcer=True) if a_droit(user, "supprimer") else None,
-            "16": lambda: lister_missions(conn),
-        }
-
         while True:
             print(
-                f"\n=== EXPLORATION SPATIALE | {user['nom']} ({user['profil']}) ===\n"
-                " 1. Insérer mission        |  6. État 1 (INNER JOIN)    | 11. Gérer comptes (MD5)\n"
-                " 2. Échantillon 1:1        |  7. État 2 (LEFT JOIN)     | 12. Retour accueil / Changer\n"
-                " 3. Trajectoire graphe     |  8. État 3 (GROUP/HAVING)  | 13. Démo Transactions ACID\n"
-                " 4. Modifier (Avant/Après) |  9. Réseau orbital         | 14. Index & EXPLAIN ANALYZE\n"
-                " 5. Supprimer (vérif.)     | 10. Itinéraire Dijkstra    | 15. Réinitialiser la base\n"
-                "16. Voir/chercher missions |  0. Quitter"
+                f"\n=== MENU PRINCIPAL | {user['nom']} ({user['profil']}) ===\n"
+                " 1. Saisir des données (nouvelle mission ou échantillon)\n"
+                " 2. Modifier des données (mission : Avant / Après)\n"
+                " 3. Supprimer des données (mission + vérification)\n"
+                " 4. Produire les 3 états SQL\n"
+                " 5. Plus court chemin (Dijkstra)\n"
+                " 6. Gérer les utilisateurs (créer / supprimer)\n"
+                " 7. Voir les 2 index et EXPLAIN ANALYZE\n"
+                " 0. Quitter"
             )
-            choix = input("Choix : ").strip()
+            choix = input("Votre choix : ").strip()
+
             if choix == "0":
+                print("Au revoir !")
                 break
-            if choix == "12":
-                nouveau = menu_accueil(conn)
-                if nouveau:
-                    user = nouveau
-                else:
-                    break
-            elif choix in actions:
-                actions[choix]()
+            elif choix == "1":
+                saisir_donnees(conn, user)
+            elif choix == "2":
+                modifier_donnees(conn, user)
+            elif choix == "3":
+                supprimer_donnees(conn, user)
+            elif choix == "4":
+                produire_etats(conn)
+            elif choix == "5":
+                calculer_itineraire(conn)
+            elif choix == "6":
+                lister_utilisateurs(conn)
+                action = input("1 = Créer | 2 = Supprimer | Entrée = Retour : ").strip()
+                if action == "1":
+                    creer_utilisateur(conn)
+                elif action == "2":
+                    supprimer_utilisateur(conn, user)
+            elif choix == "7":
+                voir_index_et_explain(conn)
             else:
-                print("[!] Option invalide.")
+                print("[!] Choix invalide (0 à 7).")
 
 
 # ====================================================================
-# 10. SQL EMBARQUÉ (SCHÉMA 8 TABLES + 6 INDEX + DONNÉES COMPLÈTES)
+# 9. SQL EMBARQUÉ (8 TABLES 3NF + 2 INDEX + 279 MISSIONS)
 # ====================================================================
 
 SQL_SCHEMA = r"""
@@ -1068,12 +798,9 @@ CREATE TABLE echantillon (
     id_mission INTEGER NOT NULL UNIQUE REFERENCES mission (id_mission) ON DELETE CASCADE
 );
 
-CREATE INDEX idx_utilisateur_id_profil ON utilisateur (id_profil);
+-- 2 index secondaires simples et utiles sur la table principale mission
 CREATE INDEX idx_mission_id_corps ON mission (id_corps);
-CREATE INDEX idx_mission_id_responsable ON mission (id_responsable) WHERE id_responsable IS NOT NULL;
 CREATE INDEX idx_mission_pays_date ON mission (pays_operateur, date_lancement DESC);
-CREATE INDEX idx_trajectoire_arrivee_depart ON trajectoire_orbitale (id_corps_arrivee, id_corps_depart);
-CREATE INDEX idx_mission_instrument_instrument ON mission_instrument (id_instrument);
 """
 
 SQL_SEED = r"""

@@ -1,6 +1,6 @@
-# Plan d'exécution — Comptes au démarrage, consultation missions, Dijkstra & guide des options
+# Plan d'exécution — Simplification étudiante de `app.py` (6 fonctionnalités + 2 index)
 
-- [x] Mettre à jour `app.py` : écran d'accueil (connexion, créer/supprimer compte avec règle mot de passe vs admin), option Consulter/rechercher les missions, confirmation détaillée après insertion, et fonction `dijkstra()` isolée et commentée
-- [x] Créer `docs/guide-options-app.md` expliquant clairement chaque option/bouton de `app.py` avec exemples concrets et fonctionnement de Dijkstra
-- [x] Mettre à jour `docs/guide-app.md` (graphe des menus + numéros de lignes), `README.md` et `docs/historique.md`
-- [x] Valider avec `uv run ruff check .` et tester la fonction `dijkstra()`
+- [x] Réécrire `app.py` en version étudiante ultra-simple (~320 lignes de Python + SQL embarqué) : accueil comptes, CRUD (saisir/modifier/supprimer), 3 états SQL, Dijkstra, gestion utilisateurs, et 2 index + `EXPLAIN ANALYZE` simple
+- [x] Aligner `sql/01_schema.sql` sur les 2 index secondaires (`idx_mission_id_corps` et `idx_mission_pays_date`)
+- [x] Mettre à jour `docs/guide-app.md`, `docs/guide-options-app.md`, `DIAGRAMME.md`, `README.md`, `docs/architecture-et-modele.md` et `docs/historique.md`
+- [x] Valider avec `uv run ruff check .`, tester `dijkstra()` et vérifier la cohérence du SQL embarqué
