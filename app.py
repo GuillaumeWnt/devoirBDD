@@ -29,7 +29,7 @@ DB_CONFIG: dict[str, Any] = {
     "port": 5432,
     "dbname": "exploration_spatiale",
     "user": "postgres",
-    "password": "postgres",  # Mot de passe pédagogique local (à sécuriser en production)
+    "password": "EcranVoiture",  # Mot de passe pédagogique local (à sécuriser en production)
 }
 
 Conn = psycopg.Connection[tuple[Any, ...]]
@@ -144,12 +144,31 @@ def a_droit(user: dict[str, Any], cle: str) -> bool:
 
 
 # ====================================================================
-# 3. AUTHENTIFICATION & UTILISATEURS (MD5)
+# 3. AUTHENTIFICATION & GESTION DES COMPTES (MD5)
 # ====================================================================
 
 
+def saisir_mdp(invite: str) -> str:
+    """Masque la saisie du mot de passe en terminal interactif."""
+    return (getpass.getpass(invite) if sys.stdin.isatty() else input(invite)).strip()
+
+
+def lister_utilisateurs(conn: Conn) -> None:
+    afficher_resultat(
+        conn,
+        "COMPTES UTILISATEURS (EMPREINTES MD5)",
+        """
+        SELECT u.id_utilisateur AS id, u.username, u.nom_complet, p.nom_profil AS profil,
+               LEFT(u.password_hash, 12) || '...' AS hash_md5
+        FROM utilisateur u
+        INNER JOIN profil p ON u.id_profil = p.id_profil
+        ORDER BY u.id_utilisateur;
+        """,
+    )
+
+
 def authentifier(conn: Conn) -> dict[str, Any] | None:
-    print("\n=== CONNEXION (comptes démo : tlenfant/password, admin/admin123, s.curie/science123, invite/invite123) ===")
+    print("\n=== CONNEXION (démo : tlenfant/password | admin/admin123 | s.curie/science123 | invite/invite123) ===")
     query = """
         SELECT u.id_utilisateur, u.username, u.nom_complet, p.nom_profil, p.peut_ecrire, p.peut_supprimer
         FROM utilisateur u
@@ -157,10 +176,10 @@ def authentifier(conn: Conn) -> dict[str, Any] | None:
         WHERE u.username = %s AND u.password_hash = md5(%s);
     """
     for essai in range(1, 4):
-        username = input("Utilisateur (vide pour quitter) : ").strip()
+        username = input("Utilisateur (vide pour retour) : ").strip()
         if not username:
             return None
-        mdp = (getpass.getpass("Mot de passe : ") if sys.stdin.isatty() else input("Mot de passe : ")).strip()
+        mdp = saisir_mdp("Mot de passe : ")
         with conn.cursor() as cur:
             cur.execute(query, (username, mdp))
             row = cur.fetchone()
@@ -179,26 +198,20 @@ def authentifier(conn: Conn) -> dict[str, Any] | None:
     return None
 
 
-def gerer_utilisateurs(conn: Conn, user: dict[str, Any]) -> None:
+def creer_compte(conn: Conn) -> None:
+    """Crée un nouvel utilisateur avec son profil et son mot de passe haché en MD5."""
     afficher_resultat(
         conn,
-        "COMPTES UTILISATEURS (EMPREINTES MD5)",
-        """
-        SELECT u.id_utilisateur AS id, u.username, u.nom_complet, p.nom_profil AS profil,
-               LEFT(u.password_hash, 12) || '...' AS hash_md5
-        FROM utilisateur u
-        INNER JOIN profil p ON u.id_profil = p.id_profil
-        ORDER BY u.id_utilisateur;
-        """,
+        "PROFILS DISPONIBLES",
+        "SELECT id_profil AS id, nom_profil, peut_ecrire, peut_supprimer, description FROM profil ORDER BY id_profil;",
     )
-    if not user["supprimer"] or input("\nCréer un nouveau compte ? (o/N) : ").strip().lower() != "o":
-        return
-
-    afficher_resultat(conn, "PROFILS", "SELECT id_profil, nom_profil, description FROM profil ORDER BY id_profil;")
-    username = saisir_texte("Username : ")
+    username = saisir_texte("Nouvel identifiant (username) : ")
     nom = saisir_texte("Nom complet : ")
-    mdp = saisir_texte("Mot de passe (sera haché md5) : ")
-    id_profil = saisir_nombre("ID profil : ")
+    mdp = saisir_mdp("Mot de passe (sera haché par md5) : ")
+    if not mdp:
+        print("[!] Le mot de passe ne peut pas être vide.")
+        return
+    id_profil = saisir_nombre("ID du profil attribué (1=admin, 2=scientifique, 3=observateur) : ")
     try:
         with conn.cursor() as cur:
             cur.execute(
@@ -209,10 +222,117 @@ def gerer_utilisateurs(conn: Conn, user: dict[str, Any]) -> None:
             row = cur.fetchone()
         conn.commit()
         if row:
-            print(f"[OK] Utilisateur #{row[0]} créé (hash : {row[1]}).")
+            print(f"[OK] Compte '{username}' (#{row[0]}) créé (hash MD5 : {row[1]}).")
     except psycopg.Error as err:
         conn.rollback()
         print(f"[ERREUR SQL] {err}")
+
+
+def supprimer_compte(conn: Conn, user_connecte: dict[str, Any] | None = None) -> None:
+    """Supprime un compte : mot de passe du compte requis, sauf pour un administrateur."""
+    lister_utilisateurs(conn)
+    cible = saisir_texte("Username du compte à supprimer : ")
+    if not cible:
+        return
+    if user_connecte and cible == user_connecte["username"]:
+        print("[!] Impossible de supprimer le compte actuellement connecté.")
+        return
+
+    try:
+        # Cas 1 : déjà connecté en administrateur -> suppression sans mot de passe du compte ciblé
+        if user_connecte and user_connecte["supprimer"]:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM utilisateur WHERE username = %s RETURNING id_utilisateur, username;", (cible,))
+                suppr = cur.fetchone()
+            conn.commit()
+        else:
+            # Cas 2 : au démarrage ou profil non-admin -> mot de passe du compte OU authentification admin
+            mode = input(
+                "Validation : 1=Mot de passe du compte à supprimer | 2=Admin (sans mot de passe du compte) : "
+            ).strip()
+            if mode == "1":
+                mdp_cible = saisir_mdp(f"Mot de passe du compte '{cible}' : ")
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "DELETE FROM utilisateur WHERE username = %s AND password_hash = md5(%s) "
+                        "RETURNING id_utilisateur, username;",
+                        (cible, mdp_cible),
+                    )
+                    suppr = cur.fetchone()
+                conn.commit()
+            elif mode == "2":
+                admin_user = saisir_texte("Identifiant administrateur : ")
+                admin_mdp = saisir_mdp("Mot de passe administrateur : ")
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT u.username
+                        FROM utilisateur u
+                        INNER JOIN profil p ON u.id_profil = p.id_profil
+                        WHERE u.username = %s AND u.password_hash = md5(%s) AND p.peut_supprimer = TRUE;
+                        """,
+                        (admin_user, admin_mdp),
+                    )
+                    if cur.fetchone() is None:
+                        print("[ACCÈS REFUSÉ] Identifiants administrateur invalides.")
+                        return
+                    if cible == admin_user:
+                        print("[!] Un administrateur ne peut pas s'auto-supprimer via le mode admin.")
+                        return
+                    cur.execute(
+                        "DELETE FROM utilisateur WHERE username = %s RETURNING id_utilisateur, username;",
+                        (cible,),
+                    )
+                    suppr = cur.fetchone()
+                conn.commit()
+            else:
+                print("[!] Opération annulée.")
+                return
+
+        if suppr:
+            print(f"[DELETE] Compte '{suppr[1]}' (#{suppr[0]}) supprimé (missions associées -> responsable NULL).")
+        else:
+            print("[ERREUR] Compte introuvable ou mot de passe incorrect.")
+    except psycopg.Error as err:
+        conn.rollback()
+        print(f"[ERREUR SQL] {err}")
+
+
+def menu_accueil(conn: Conn) -> dict[str, Any] | None:
+    """Écran de démarrage : connexion, création ou suppression de comptes."""
+    while True:
+        print(
+            "\n=== ACCUEIL — EXPLORATION SPATIALE ===\n"
+            " 1. Se connecter (tlenfant/password | s.curie/science123 | invite/invite123)\n"
+            " 2. Créer un nouveau compte (choix du profil)\n"
+            " 3. Supprimer un compte (mot de passe du compte, ou admin sans mot de passe)\n"
+            " 4. Voir les comptes existants\n"
+            " 0. Quitter"
+        )
+        choix = input("Choix : ").strip()
+        if choix == "0":
+            return None
+        if choix == "1":
+            user = authentifier(conn)
+            if user:
+                return user
+        elif choix == "2":
+            creer_compte(conn)
+        elif choix == "3":
+            supprimer_compte(conn)
+        elif choix == "4":
+            lister_utilisateurs(conn)
+        else:
+            print("[!] Choix invalide (0 à 4).")
+
+
+def gerer_utilisateurs(conn: Conn, user: dict[str, Any]) -> None:
+    lister_utilisateurs(conn)
+    choix = input("\nAction : 1=Créer un compte | 2=Supprimer un compte | Entrée=Retour : ").strip()
+    if choix == "1":
+        creer_compte(conn)
+    elif choix == "2":
+        supprimer_compte(conn, user_connecte=user)
 
 
 # ====================================================================
@@ -229,28 +349,30 @@ def lister_corps(conn: Conn) -> None:
 
 
 def lister_missions(conn: Conn) -> None:
-    filtre = input("Filtrer les missions (mot-clé ou vide = 12 plus récentes) : ").strip()
+    filtre = input("Filtrer les missions (mot-clé ou vide = 15 dernières ajoutées) : ").strip()
     if filtre:
         motif = f"%{filtre}%"
         afficher_resultat(
             conn,
             f"MISSIONS FILTRÉES ('{filtre}')",
             """
-            SELECT m.id_mission AS id, m.nom_mission, m.date_lancement, m.pays_operateur, COALESCE(c.nom, '-') AS cible
+            SELECT m.id_mission AS id, m.nom_mission, m.date_lancement, m.pays_operateur,
+                   m.type_mission, COALESCE(c.nom, '-') AS cible
             FROM mission m LEFT JOIN corps_celeste c ON m.id_corps = c.id_corps
             WHERE m.nom_mission ILIKE %s OR m.pays_operateur ILIKE %s OR COALESCE(c.nom, '') ILIKE %s
-            ORDER BY m.date_lancement DESC NULLS LAST LIMIT 15;
+            ORDER BY m.id_mission DESC LIMIT 20;
             """,
             (motif, motif, motif),
         )
     else:
         afficher_resultat(
             conn,
-            "12 MISSIONS LES PLUS RÉCENTES",
+            "15 DERNIÈRES MISSIONS ENREGISTRÉES (PAR ID DÉCROISSANT)",
             """
-            SELECT m.id_mission AS id, m.nom_mission, m.date_lancement, m.pays_operateur, COALESCE(c.nom, '-') AS cible
+            SELECT m.id_mission AS id, m.nom_mission, m.date_lancement, m.pays_operateur,
+                   m.type_mission, COALESCE(c.nom, '-') AS cible
             FROM mission m LEFT JOIN corps_celeste c ON m.id_corps = c.id_corps
-            ORDER BY m.date_lancement DESC NULLS LAST LIMIT 12;
+            ORDER BY m.id_mission DESC LIMIT 15;
             """,
         )
 
@@ -260,12 +382,12 @@ def inserer_mission(conn: Conn, user: dict[str, Any]) -> None:
         return
     lister_corps(conn)
     nom = saisir_texte("Nom mission : ")
-    date_l = saisir_texte("Date lancement AAAA-MM-JJ (optionnel) : ", optionnel=True)
+    date_l = saisir_texte("Date lancement AAAA-MM-JJ (optionnel, ex. 2026-12-07) : ", optionnel=True)
     pays = saisir_texte("Pays / agence : ")
-    type_m = saisir_texte("Type mission : ")
+    type_m = saisir_texte("Type mission (ex. Lunar Orbiter) : ")
     lanceur = saisir_texte("Lanceur (optionnel) : ", optionnel=True)
     masse = saisir_nombre("Masse kg (optionnel) : ", flottant=True, optionnel=True)
-    id_corps = saisir_nombre("ID corps cible (optionnel) : ", optionnel=True)
+    id_corps = saisir_nombre("ID corps cible (optionnel, voir liste ci-dessus) : ", optionnel=True)
     try:
         with conn.cursor() as cur:
             cur.execute(
@@ -281,10 +403,21 @@ def inserer_mission(conn: Conn, user: dict[str, Any]) -> None:
             row = cur.fetchone()
         conn.commit()
         if row:
-            print(f"[INSERT] Mission '{nom}' créée (ID #{row[0]}).")
+            print(f"\n[INSERT OK] Mission '{nom}' enregistrée avec l'ID #{row[0]}.")
+            afficher_resultat(
+                conn,
+                "PREUVE D'ENREGISTREMENT (visible via option 16)",
+                """
+                SELECT m.id_mission AS id, m.nom_mission, m.date_lancement, m.pays_operateur,
+                       m.type_mission, COALESCE(c.nom, '-') AS cible
+                FROM mission m LEFT JOIN corps_celeste c ON m.id_corps = c.id_corps
+                WHERE m.id_mission = %s;
+                """,
+                (row[0],),
+            )
     except psycopg.Error as err:
         conn.rollback()
-        print(f"[ERREUR SQL] {err}")
+        print(f"[ERREUR SQL] Insertion annulée : {err}")
 
 
 def inserer_echantillon(conn: Conn, user: dict[str, Any]) -> None:
@@ -526,7 +659,54 @@ def afficher_graphe(conn: Conn) -> None:
     )
 
 
+def dijkstra(
+    adjacence: dict[str, list[tuple[str, float, float, str]]],
+    depart: str,
+    arrivee: str,
+    critere: str = "delta_v",
+) -> list[tuple[str, str, float, float, str]] | None:
+    """Algorithme de Dijkstra : trouve le chemin de coût minimal (delta_v ou duree)."""
+    if depart == arrivee:
+        return []
+
+    # 1. Initialisation : file de priorité (coût cumulé, sommet) et dictionnaire des distances
+    file_priorite: list[tuple[float, str]] = [(0.0, depart)]
+    meilleurs_couts: dict[str, float] = {depart: 0.0}
+    precedents: dict[str, tuple[str, float, float, str]] = {}
+
+    # 2. Parcours glouton : on extrait toujours le sommet non traité au coût le plus faible
+    while file_priorite:
+        cout_actuel, sommet = heapq.heappop(file_priorite)
+        if cout_actuel > meilleurs_couts.get(sommet, float("inf")):
+            continue
+        if sommet == arrivee:
+            break
+
+        # 3. Relaxation des arêtes sortantes du sommet courant
+        for voisin, dv, jours, transfert in adjacence.get(sommet, []):
+            poids = dv if critere == "delta_v" else jours
+            nouveau_cout = cout_actuel + poids
+            if nouveau_cout < meilleurs_couts.get(voisin, float("inf")):
+                meilleurs_couts[voisin] = nouveau_cout
+                precedents[voisin] = (sommet, dv, jours, transfert)
+                heapq.heappush(file_priorite, (nouveau_cout, voisin))
+
+    if arrivee not in precedents:
+        return None
+
+    # 4. Reconstruction du chemin optimal en remontant depuis l'arrivée jusqu'au départ
+    etapes: list[tuple[str, str, float, float, str]] = []
+    courant = arrivee
+    while courant != depart:
+        prec, dv, jours, transfert = precedents[courant]
+        etapes.append((prec, courant, dv, jours, transfert))
+        courant = prec
+    etapes.reverse()
+    return etapes
+
+
 def itineraire_dijkstra(conn: Conn) -> None:
+    """Charge le graphe orbital depuis PostgreSQL puis appelle dijkstra()."""
     with conn.cursor() as cur:
         cur.execute("SELECT id_corps, nom FROM corps_celeste ORDER BY id_corps;")
         corps = {int(r[0]): str(r[1]) for r in cur.fetchall()}
@@ -538,9 +718,9 @@ def itineraire_dijkstra(conn: Conn) -> None:
             INNER JOIN corps_celeste ca ON t.id_corps_arrivee = ca.id_corps;
             """
         )
-        adj: dict[str, list[tuple[str, float, float, str]]] = {}
+        adjacence: dict[str, list[tuple[str, float, float, str]]] = {}
         for dep, arr, dv, j, tr in cur.fetchall():
-            adj.setdefault(str(dep), []).append((str(arr), float(dv), float(j), str(tr)))
+            adjacence.setdefault(str(dep), []).append((str(arr), float(dv), float(j), str(tr)))
 
     print("\n" + " | ".join(f"#{k}:{v}" for k, v in corps.items()))
     id_dep = saisir_nombre("ID départ : ")
@@ -551,36 +731,16 @@ def itineraire_dijkstra(conn: Conn) -> None:
 
     critere = "duree" if input("Critère : 1=Delta-v (défaut) | 2=Durée : ").strip() == "2" else "delta_v"
     depart, arrivee = corps[id_dep], corps[id_arr]
+    etapes = dijkstra(adjacence, depart, arrivee, critere)
 
-    tas: list[tuple[float, str]] = [(0.0, depart)]
-    couts: dict[str, float] = {depart: 0.0}
-    prec: dict[str, tuple[str, float, float, str]] = {}
-    while tas:
-        cout, u = heapq.heappop(tas)
-        if cout > couts.get(u, float("inf")) or u == arrivee:
-            continue
-        for v, dv, j, tr in adj.get(u, []):
-            nc = cout + (dv if critere == "delta_v" else j)
-            if nc < couts.get(v, float("inf")):
-                couts[v] = nc
-                prec[v] = (u, dv, j, tr)
-                heapq.heappush(tas, (nc, v))
-
-    if depart == arrivee:
-        print("Déjà sur place (0 m/s, 0 j).")
-        return
-    if arrivee not in prec:
+    if etapes is None:
         print(f"[!] Aucun chemin orienté de {depart} vers {arrivee}.")
         return
+    if not etapes:
+        print("Déjà sur place (0 m/s, 0 j).")
+        return
 
-    etapes = []
-    cur_n = arrivee
-    while cur_n != depart:
-        u, dv, j, tr = prec[cur_n]
-        etapes.append((u, cur_n, dv, j, tr))
-        cur_n = u
-    etapes.reverse()
-    print(f"\n[OK] Chemin optimal ({critere}) {depart} -> {arrivee} :")
+    print(f"\n[OK] Chemin optimal Dijkstra ({critere}) {depart} -> {arrivee} :")
     for u, v, dv, j, tr in etapes:
         print(f"  {u} -> {v} | {dv:.0f} m/s | {j:.1f} j ({tr})")
     print(f"  TOTAL : {sum(e[2] for e in etapes):.0f} m/s | {sum(e[3] for e in etapes):.1f} jours")
@@ -767,7 +927,7 @@ def main() -> None:
 
     with connecter() as conn:
         initialiser_bdd(conn)
-        user = authentifier(conn)
+        user = menu_accueil(conn)
         if not user:
             return
 
@@ -786,25 +946,28 @@ def main() -> None:
             "13": lambda: demo_acid(conn, user),
             "14": lambda: menu_index_explain(conn, user),
             "15": lambda: initialiser_bdd(conn, forcer=True) if a_droit(user, "supprimer") else None,
+            "16": lambda: lister_missions(conn),
         }
 
         while True:
             print(
                 f"\n=== EXPLORATION SPATIALE | {user['nom']} ({user['profil']}) ===\n"
-                " 1. Insérer mission    |  6. État 1 (INNER JOIN)    | 11. Utilisateurs (MD5)\n"
-                " 2. Échantillon 1:1    |  7. État 2 (LEFT JOIN)     | 12. Changer d'utilisateur\n"
-                " 3. Trajectoire graphe |  8. État 3 (GROUP/HAVING)  | 13. Démo Transactions ACID\n"
-                " 4. Modifier           |  9. Réseau orbital         | 14. Index & EXPLAIN ANALYZE\n"
-                " 5. Supprimer (vérif.) | 10. Itinéraire Dijkstra    | 15. Réinitialiser la base\n"
-                " 0. Quitter"
+                " 1. Insérer mission        |  6. État 1 (INNER JOIN)    | 11. Gérer comptes (MD5)\n"
+                " 2. Échantillon 1:1        |  7. État 2 (LEFT JOIN)     | 12. Retour accueil / Changer\n"
+                " 3. Trajectoire graphe     |  8. État 3 (GROUP/HAVING)  | 13. Démo Transactions ACID\n"
+                " 4. Modifier (Avant/Après) |  9. Réseau orbital         | 14. Index & EXPLAIN ANALYZE\n"
+                " 5. Supprimer (vérif.)     | 10. Itinéraire Dijkstra    | 15. Réinitialiser la base\n"
+                "16. Voir/chercher missions |  0. Quitter"
             )
             choix = input("Choix : ").strip()
             if choix == "0":
                 break
             if choix == "12":
-                nouveau = authentifier(conn)
+                nouveau = menu_accueil(conn)
                 if nouveau:
                     user = nouveau
+                else:
+                    break
             elif choix in actions:
                 actions[choix]()
             else:

@@ -1,7 +1,6 @@
-# Plan d'exécution — Refonte minimaliste & mise à jour Index/EXPLAIN
+# Plan d'exécution — Comptes au démarrage, consultation missions, Dijkstra & guide des options
 
-- [x] Mettre à jour `sql/01_schema.sql` (6 index secondaires) et ajouter `sql/04_index_explain.sql`
-- [x] Retirer `db.py`, `import_csv.py`, `insertion_echantillon.py`, `.env.example` et `python-dotenv`, puis régénérer `requirements.txt`
-- [x] Réécrire `app.py` en fichier unique minimaliste avec création/initialisation autonome de la BDD (schéma + 279 missions embarqués)
-- [x] Mettre à jour les règles locales validées (`AGENTS.md`, `.agents/`) et la documentation (`README.md`, `DIAGRAMME.md`, `docs/`)
-- [x] Valider la qualité (`uv run ruff check .`) et tester le fonctionnement de `app.py`
+- [x] Mettre à jour `app.py` : écran d'accueil (connexion, créer/supprimer compte avec règle mot de passe vs admin), option Consulter/rechercher les missions, confirmation détaillée après insertion, et fonction `dijkstra()` isolée et commentée
+- [x] Créer `docs/guide-options-app.md` expliquant clairement chaque option/bouton de `app.py` avec exemples concrets et fonctionnement de Dijkstra
+- [x] Mettre à jour `docs/guide-app.md` (graphe des menus + numéros de lignes), `README.md` et `docs/historique.md`
+- [x] Valider avec `uv run ruff check .` et tester la fonction `dijkstra()`
