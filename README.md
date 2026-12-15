@@ -28,6 +28,7 @@ Modélisation relationnelle complète en **3e Forme Normale (3NF)** d'un systèm
 | [`docs/transactions-et-acid.md`](docs/transactions-et-acid.md) | Guide complet **Transactions (`BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT`) & ACID** : théorie, niveaux d'isolation PostgreSQL, `conn.transaction()` en Python et scénarios de démo. |
 | [`docs/guide-app.md`](docs/guide-app.md) | **Prise en main & lecture du code de `app.py`** : lancement, graphe complet des menus, anatomie bloc/fonction et méthode de lecture. |
 | [`docs/guide-options-app.md`](docs/guide-options-app.md) | **Mode d'emploi bouton par bouton (`app.py`)** : rôle de chaque option (`1` à `7` + accueil), exemples de saisie, vérification des ajouts et zoom Dijkstra. |
+| [`docs/explication-3-etats-sql.md`](docs/explication-3-etats-sql.md) | **Explication visuelle des 3 états SQL** : schémas d'assemblage des tables (`INNER JOIN` / `LEFT JOIN`), filtrage (`WHERE` / `HAVING`), regroupement (`GROUP BY`) et tri (`ORDER BY`) avec tableaux concrets. |
 | [`docs/guide-oral-et-demo.md`](docs/guide-oral-et-demo.md) | Feuille de route prête pour les deux soutenances (**modèle ERD** et **démonstration live sur `app.py`**). |
 | [`docs/role-script-python.md`](docs/role-script-python.md) | Explication pédagogique simple du rôle de `app.py` face aux fichiers SQL et décryptage des syntaxes Python/PostgreSQL. |
 | [`docs/environnement-python.md`](docs/environnement-python.md) | Fonctionnement hybride `uv` (moderne) + `venv`/`pip` (classique) via `requirements.txt`. |
@@ -72,6 +73,7 @@ devoirBDD/
 │   ├── transactions-et-acid.md                  # Transactions (BEGIN/COMMIT/ROLLBACK) et ACID
 │   ├── guide-app.md                             # Guide rapide : lancer/utiliser app.py, graphe menus et lecture du code
 │   ├── guide-options-app.md                     # Mode d'emploi détaillé de chaque bouton (exemples + Dijkstra)
+│   ├── explication-3-etats-sql.md               # Schémas visuels d'assemblage des 3 états SQL (JOIN, GROUP BY, ORDER BY)
 │   ├── guide-oral-et-demo.md                    # Guide oral et scénario de démo live
 │   ├── role-script-python.md                    # Guide pédagogique Python / SQL
 │   ├── environnement-python.md                  # Guide collaboratif uv + venv/pip
