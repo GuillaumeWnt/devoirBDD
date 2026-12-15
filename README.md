@@ -26,6 +26,7 @@ Modélisation relationnelle complète en **3e Forme Normale (3NF)** d'un systèm
 | [`DIAGRAMME.md`](DIAGRAMME.md) | Diagramme **ERD complet (8 tables)**, **graphe orbital Mermaid**, tableau des cardinalités, dictionnaire des données et **stratégie d'indexation**. |
 | [`docs/architecture-et-modele.md`](docs/architecture-et-modele.md) | Architecture complète : intégration des 2 CSV sans sur-extension, justifications 3NF, **clauses `ON DELETE`**, mots-clés PostgreSQL, graphe pondéré, indexation et sécurité `md5()`. |
 | [`docs/transactions-et-acid.md`](docs/transactions-et-acid.md) | Guide complet **Transactions (`BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT`) & ACID** : théorie, niveaux d'isolation PostgreSQL, `conn.transaction()` en Python et scénarios de démo. |
+| [`docs/guide-app.md`](docs/guide-app.md) | **Prise en main rapide de `app.py`** : lancement, utilisation, graphe complet des menus, anatomie bloc/fonction et guide de lecture du code. |
 | [`docs/guide-oral-et-demo.md`](docs/guide-oral-et-demo.md) | Feuille de route prête pour les deux soutenances (**modèle ERD** et **démonstration live sur `app.py`**). |
 | [`docs/role-script-python.md`](docs/role-script-python.md) | Explication pédagogique simple du rôle de `app.py` face aux fichiers SQL et décryptage des syntaxes Python/PostgreSQL. |
 | [`docs/environnement-python.md`](docs/environnement-python.md) | Fonctionnement hybride `uv` (moderne) + `venv`/`pip` (classique) via `requirements.txt`. |
@@ -68,6 +69,7 @@ devoirBDD/
 ├── docs/
 │   ├── architecture-et-modele.md                # Architecture, 3NF, ON DELETE, CSV, indexation et sécurité
 │   ├── transactions-et-acid.md                  # Transactions (BEGIN/COMMIT/ROLLBACK) et ACID
+│   ├── guide-app.md                             # Guide rapide : lancer/utiliser app.py, graphe menus et lecture du code
 │   ├── guide-oral-et-demo.md                    # Guide oral et scénario de démo live
 │   ├── role-script-python.md                    # Guide pédagogique Python / SQL
 │   ├── environnement-python.md                  # Guide collaboratif uv + venv/pip
