@@ -1,5 +1,6 @@
-# Plan d'exécution — Version ultra-simple de `app.py` (niveau amateur Python)
+# Plan d'exécution — Commentaires pédagogiques & centralisation des comptes (`app.py`)
 
-- [x] Réécrire `app.py` en Python très basique (~290 lignes de logique, 1 seul `import psycopg`, Dijkstra sans `heapq`, zéro syntaxe avancée)
-- [x] Mettre à jour `docs/guide-app.md`, `docs/guide-options-app.md` et `docs/historique.md` avec les nouveaux numéros de lignes
-- [x] Valider avec `uv run ruff check .`, vérifier les 337 tuples SQL et tester `dijkstra()`
+- [x] Ajouter dans `app.py` les 8 explications demandées en commentaires (`fetchall`, `"""`, `%s`, `fetchone`, `cur.close()`, `BEGIN`/`commit()`, `fetchone() is None` vs `rowcount > 0`, et explication complète des index + `EXPLAIN ANALYZE`)
+- [x] Centraliser créer / modifier / supprimer un utilisateur à un seul endroit (`ecran_accueil`), retirer le doublon du menu principal (remplacé par retour accueil)
+- [x] Mettre à jour `docs/guide-app.md`, `docs/guide-options-app.md` et `docs/historique.md`
+- [x] Valider avec `uv run ruff check .`, vérifier le SQL embarqué et tester `dijkstra()`

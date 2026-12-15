@@ -15,7 +15,7 @@ HOST = "localhost"
 PORT = 5432
 DBNAME = "exploration_spatiale"
 USER = "postgres"
-PASSWORD = "postgres"  # Mot de passe local (pédagogique)
+PASSWORD = "EcranVoiture"  # Mot de passe local (pédagogique)
 
 
 def connecter(nom_base=DBNAME, autocommit=False):
@@ -59,6 +59,9 @@ def preparer_base():
 def afficher(cur, titre):
     """Affiche simplement toutes les lignes renvoyées par un SELECT."""
     print("\n--- " + titre + " ---")
+    # cur.execute("SELECT ...") prépare les résultats côté PostgreSQL sans encore les envoyer à Python.
+    # cur.fetchall() ("fetch all" = tout récupérer) télécharge TOUTES les lignes dans une liste Python.
+    # Chaque ligne de cette liste est un tuple de valeurs, ex. : ('Mars 2020', 'United States').
     lignes = cur.fetchall()
     if len(lignes) == 0:
         print("(Aucun résultat)")
@@ -68,12 +71,15 @@ def afficher(cur, titre):
 
 
 # ====================================================================
-# 2. UTILISATEURS : CONNEXION, CRÉATION ET SUPPRESSION (MD5)
+# 2. UTILISATEURS : CONNEXION, CRÉATION, MODIFICATION, SUPPRESSION (MD5)
+#    (Centralisé ici, accessible depuis l'écran d'accueil uniquement)
 # ====================================================================
 
 
 def lister_utilisateurs(conn):
     cur = conn.cursor()
+    # Les triples guillemets """ ... """ permettent en Python d'écrire une chaîne de texte
+    # sur plusieurs lignes (pratique pour garder une requête SQL propre et lisible).
     cur.execute(
         """
         SELECT u.username, u.nom_complet, p.nom_profil, LEFT(u.password_hash, 10)
@@ -84,6 +90,22 @@ def lister_utilisateurs(conn):
     )
     afficher(cur, "UTILISATEURS (username | nom | profil | début hash MD5)")
     cur.close()
+
+
+def verifier_admin(cur):
+    """Vérifie des identifiants administrateur et renvoie True si valides."""
+    admin_u = input("Identifiant admin : ")
+    admin_m = input("Mot de passe admin : ")
+    cur.execute(
+        """
+        SELECT 1 FROM utilisateur u
+        JOIN profil p ON u.id_profil = p.id_profil
+        WHERE u.username = %s AND u.password_hash = md5(%s) AND p.peut_supprimer = TRUE;
+        """,
+        (admin_u, admin_m),
+    )
+    # Après un SELECT, on vérifie si une ligne a été trouvée avec cur.fetchone() is not None.
+    return cur.fetchone() is not None
 
 
 def se_connecter(conn):
@@ -98,11 +120,20 @@ def se_connecter(conn):
                p.nom_profil, p.peut_ecrire, p.peut_supprimer
         FROM utilisateur u
         JOIN profil p ON u.id_profil = p.id_profil
+        -- Chaque %s est un emplacement réservé (placeholder) rempli par le tuple (username, mdp)
+        -- passé juste en dessous : le 1er %s reçoit username, le 2e %s reçoit mdp.
+        -- psycopg échappe automatiquement les caractères spéciaux (ex. apostrophes) et bloque
+        -- les injections SQL (on n'écrit jamais de f-string directement dans du SQL).
         WHERE u.username = %s AND u.password_hash = md5(%s);
         """,
         (username, mdp),
     )
+    # cur.fetchone() ("fetch one") ne récupère qu'UNE SEULE ligne sous forme de tuple
+    # (ici : (id, username, nom, profil, peut_ecrire, peut_supprimer)).
+    # Si aucun utilisateur ne correspond, fetchone() renvoie None.
     row = cur.fetchone()
+    # cur.close() ferme le curseur pour libérer la mémoire en Python et côté PostgreSQL
+    # dès qu'on a fini d'utiliser cette requête (même principe que fermer un fichier).
     cur.close()
 
     if row is None:
@@ -137,6 +168,11 @@ def creer_utilisateur(conn):
             """,
             (username, nom, mdp, id_profil),
         )
+        # Pourquoi n'y a-t-il pas de BEGIN ici contrairement à 01_schema.sql ?
+        # Parce qu'avec autocommit=False (le défaut de psycopg), Python envoie AUTOMATIQUEMENT
+        # un "BEGIN" caché dès la première requête cur.execute(...).
+        # Il suffit donc d'appeler conn.commit() pour valider définitivement la transaction
+        # (ou conn.rollback() dans le bloc except pour tout annuler en cas d'erreur).
         conn.commit()
         print("Utilisateur créé :", username)
     except psycopg.Error as err:
@@ -145,39 +181,89 @@ def creer_utilisateur(conn):
     cur.close()
 
 
-def supprimer_utilisateur(conn, user=None):
+def modifier_utilisateur(conn):
+    """Modifie un compte (nom, mot de passe ou profil) avec MDP du compte ou en mode admin."""
+    lister_utilisateurs(conn)
+    cible = input("Identifiant à modifier : ")
+    mode = input("1 = Mot de passe du compte | 2 = Compte admin (sans MDP du compte) : ")
+
+    cur = conn.cursor()
+    try:
+        if mode == "1":
+            mdp_actuel = input("Mot de passe actuel du compte : ")
+            cur.execute(
+                "SELECT 1 FROM utilisateur WHERE username = %s AND password_hash = md5(%s);",
+                (cible, mdp_actuel),
+            )
+            if cur.fetchone() is None:
+                print("Compte introuvable ou mot de passe incorrect.")
+                cur.close()
+                return
+        elif mode == "2":
+            if not verifier_admin(cur):
+                print("Accès refusé : identifiants admin invalides.")
+                cur.close()
+                return
+        else:
+            cur.close()
+            return
+
+        nouveau_nom = input("Nouveau nom complet (Entrée pour ne pas changer) : ") or None
+        nouveau_mdp = input("Nouveau mot de passe (Entrée pour ne pas changer) : ") or None
+        profil_txt = input("Nouveau profil 1/2/3 (Entrée pour ne pas changer) : ")
+        nouveau_profil = int(profil_txt) if profil_txt else None
+
+        # COALESCE(a, b) garde a s'il n'est pas NULL, sinon conserve l'ancienne valeur b.
+        # En PostgreSQL, md5(NULL) vaut NULL, donc le mot de passe reste inchangé si vide.
+        cur.execute(
+            """
+            UPDATE utilisateur
+            SET nom_complet = COALESCE(%s, nom_complet),
+                password_hash = COALESCE(md5(%s), password_hash),
+                id_profil = COALESCE(%s, id_profil)
+            WHERE username = %s;
+            """,
+            (nouveau_nom, nouveau_mdp, nouveau_profil, cible),
+        )
+        conn.commit()
+        if cur.rowcount > 0:
+            print("Compte modifié :", cible)
+        else:
+            print("Compte introuvable.")
+    except (ValueError, psycopg.Error) as err:
+        conn.rollback()
+        print("Erreur :", err)
+    cur.close()
+
+
+def supprimer_utilisateur(conn):
+    """Supprime un compte : mot de passe du compte requis, ou mode admin sans MDP du compte."""
     lister_utilisateurs(conn)
     cible = input("Identifiant à supprimer : ")
+    mode = input("1 = Mot de passe du compte | 2 = Compte admin (sans MDP du compte) : ")
     cur = conn.cursor()
 
     try:
-        # Si déjà connecté en admin : suppression directe sans le mot de passe du compte
-        if user is not None and user["supprimer"]:
+        if mode == "1":
+            mdp = input("Mot de passe du compte à supprimer : ")
+            cur.execute(
+                "DELETE FROM utilisateur WHERE username = %s AND password_hash = md5(%s);",
+                (cible, mdp),
+            )
+        elif mode == "2":
+            # Différence entre "cur.fetchone() is None" et "cur.rowcount > 0" :
+            # - cur.fetchone() is None s'utilise après un SELECT (ici dans verifier_admin) :
+            #   on lit la ligne retournée par le SELECT ; s'il n'y a rien, fetchone() vaut None.
+            # - cur.rowcount > 0 s'utilise après un DELETE / UPDATE / INSERT (qui ne renvoient
+            #   pas de lignes) : rowcount indique combien de lignes PostgreSQL a modifiées/supprimées.
+            if not verifier_admin(cur):
+                print("Accès refusé : identifiants admin invalides.")
+                cur.close()
+                return
             cur.execute("DELETE FROM utilisateur WHERE username = %s;", (cible,))
         else:
-            mode = input("1 = Mot de passe du compte | 2 = Compte admin (sans MDP du compte) : ")
-            if mode == "1":
-                mdp = input("Mot de passe du compte à supprimer : ")
-                cur.execute(
-                    "DELETE FROM utilisateur WHERE username = %s AND password_hash = md5(%s);",
-                    (cible, mdp),
-                )
-            elif mode == "2":
-                admin_u = input("Identifiant admin : ")
-                admin_m = input("Mot de passe admin : ")
-                cur.execute(
-                    """
-                    SELECT 1 FROM utilisateur u
-                    JOIN profil p ON u.id_profil = p.id_profil
-                    WHERE u.username = %s AND u.password_hash = md5(%s) AND p.peut_supprimer = TRUE;
-                    """,
-                    (admin_u, admin_m),
-                )
-                if cur.fetchone() is None:
-                    print("Accès refusé : identifiants admin invalides.")
-                    cur.close()
-                    return
-                cur.execute("DELETE FROM utilisateur WHERE username = %s;", (cible,))
+            cur.close()
+            return
 
         conn.commit()
         if cur.rowcount > 0:
@@ -191,11 +277,14 @@ def supprimer_utilisateur(conn, user=None):
 
 
 def ecran_accueil(conn):
+    """Seul endroit pour gérer les utilisateurs (créer, modifier, supprimer) et se connecter."""
     while True:
         print("\n=== ACCUEIL ===")
         print("1. Se connecter")
         print("2. Créer un utilisateur")
-        print("3. Supprimer un utilisateur")
+        print("3. Modifier un utilisateur")
+        print("4. Supprimer un utilisateur")
+        print("5. Lister les utilisateurs")
         print("0. Quitter")
         choix = input("Choix : ")
 
@@ -208,7 +297,11 @@ def ecran_accueil(conn):
         elif choix == "2":
             creer_utilisateur(conn)
         elif choix == "3":
+            modifier_utilisateur(conn)
+        elif choix == "4":
             supprimer_utilisateur(conn)
+        elif choix == "5":
+            lister_utilisateurs(conn)
 
 
 # ====================================================================
@@ -472,13 +565,38 @@ def lancer_dijkstra(conn):
 # ====================================================================
 # 6. LES 2 INDEX ET EXPLAIN ANALYZE
 # ====================================================================
+# QU'EST-CE QU'UN INDEX SQL ? (explication simple)
+#   Imaginez un gros livre de 1000 pages sans sommaire : pour trouver un mot,
+#   vous devez lire toutes les pages une par une (en SQL = "Seq Scan", lecture séquentielle).
+#   Un INDEX SQL est comme l'index alphabétique à la fin du livre : PostgreSQL range les
+#   valeurs d'une colonne dans un arbre trié (B-Tree) pour sauter directement aux bonnes lignes
+#   ("Index Scan") sans tout relire.
+#
+# POURQUOI SEULEMENT 2 INDEX CRÉÉS MANUELLEMENT ICI ?
+#   - PostgreSQL crée DÉJÀ automatiquement un index pour chaque PRIMARY KEY et chaque UNIQUE.
+#   - En revanche, il ne crée PAS d'index automatique pour les clés étrangères ni pour les
+#     colonnes filtrées dans WHERE/ORDER BY.
+#   - Dans SQL_SCHEMA (en bas du fichier), on a donc ajouté 2 index sur la table mission :
+#       1) idx_mission_id_corps  : accélère les jointures mission <-> corps_celeste.
+#       2) idx_mission_pays_date : accélère les recherches par pays triées par date récente.
 
 
 def voir_index(conn):
     cur = conn.cursor()
+
+    # 1) pg_indexes est une table système interne de PostgreSQL qui liste tous les index.
+    #    WHERE indexname LIKE 'idx_%' permet d'afficher uniquement NOS 2 index créés à la main
+    #    (sans afficher les index automatiques des PRIMARY KEY et UNIQUE).
     cur.execute("SELECT indexname, indexdef FROM pg_indexes WHERE indexname LIKE 'idx_%';")
     afficher(cur, "LES 2 INDEX CRÉÉS SUR MISSION")
 
+    # 2) EXPLAIN ANALYZE ne renvoie pas les missions elles-mêmes :
+    #    il exécute la requête SELECT et demande à PostgreSQL d'expliquer COMMENT il l'a exécutée :
+    #      - la stratégie choisie : "Seq Scan" (lit toute la table) ou "Index Scan" (utilise l'index),
+    #      - le nombre de lignes réellement parcourues,
+    #      - le temps réel mesuré ("Execution Time" en millisecondes).
+    #    Note : sur une petite table de 279 lignes, PostgreSQL peut choisir "Seq Scan" car lire
+    #    toute la table en 1 fois va déjà très vite ; l'index devient crucial sur de gros volumes.
     cur.execute(
         """
         EXPLAIN ANALYZE
@@ -488,7 +606,7 @@ def voir_index(conn):
         ORDER BY date_lancement DESC;
         """
     )
-    afficher(cur, "EXPLAIN ANALYZE (recherche par pays et date)")
+    afficher(cur, "EXPLAIN ANALYZE (plan d'exécution de la recherche par pays et date)")
     cur.close()
 
 
@@ -511,8 +629,8 @@ def main():
         print("3. Supprimer une mission")
         print("4. Produire les 3 états SQL")
         print("5. Plus court chemin (Dijkstra)")
-        print("6. Gérer les utilisateurs (créer / supprimer)")
-        print("7. Voir les 2 index et EXPLAIN ANALYZE")
+        print("6. Voir les 2 index et EXPLAIN ANALYZE")
+        print("7. Retour à l'accueil (changer ou gérer les utilisateurs)")
         print("0. Quitter")
         choix = input("Votre choix : ")
 
@@ -529,14 +647,12 @@ def main():
         elif choix == "5":
             lancer_dijkstra(conn)
         elif choix == "6":
-            lister_utilisateurs(conn)
-            act = input("1 = Créer | 2 = Supprimer | Entrée = Retour : ")
-            if act == "1":
-                creer_utilisateur(conn)
-            elif act == "2":
-                supprimer_utilisateur(conn, user)
-        elif choix == "7":
             voir_index(conn)
+        elif choix == "7":
+            # Retour à l'unique écran qui gère les comptes (connexion / créer / modifier / supprimer)
+            user = ecran_accueil(conn)
+            if user is None:
+                break
 
     conn.close()
     print("Au revoir !")
