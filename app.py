@@ -114,16 +114,16 @@ def se_connecter(conn):
     mdp = input("Mot de passe : ")
 
     cur = conn.cursor()
+    # Chaque %s dans la requête SQL est un emplacement réservé (placeholder) rempli par le tuple
+    # (username, mdp) passé en 2e argument : le 1er %s reçoit username, le 2e %s reçoit mdp.
+    # psycopg échappe automatiquement les caractères spéciaux (ex. apostrophes) et bloque
+    # les injections SQL (on n'écrit jamais de f-string directement dans du SQL).
     cur.execute(
         """
         SELECT u.id_utilisateur, u.username, u.nom_complet,
                p.nom_profil, p.peut_ecrire, p.peut_supprimer
         FROM utilisateur u
         JOIN profil p ON u.id_profil = p.id_profil
-        -- Chaque %s est un emplacement réservé (placeholder) rempli par le tuple (username, mdp)
-        -- passé juste en dessous : le 1er %s reçoit username, le 2e %s reçoit mdp.
-        -- psycopg échappe automatiquement les caractères spéciaux (ex. apostrophes) et bloque
-        -- les injections SQL (on n'écrit jamais de f-string directement dans du SQL).
         WHERE u.username = %s AND u.password_hash = md5(%s);
         """,
         (username, mdp),
@@ -599,11 +599,15 @@ def voir_index(conn):
     #    toute la table en 1 fois va déjà très vite ; l'index devient crucial sur de gros volumes.
     cur.execute(
         """
+        SET enable_seqscan = off;
+
         EXPLAIN ANALYZE
         SELECT nom_mission, date_lancement
         FROM mission
         WHERE pays_operateur = 'United States'
         ORDER BY date_lancement DESC;
+
+        SET enable_seqscan = on;  -- Toujours réactiver juste après !
         """
     )
     afficher(cur, "EXPLAIN ANALYZE (plan d'exécution de la recherche par pays et date)")
